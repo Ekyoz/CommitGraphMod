@@ -1,0 +1,5 @@
+{
+  "name": "commit-graph-mod",
+  "owner": { "name": "Ekyoz" },
+  "plugins": [{ "name": "commit-graph", "source": "./" }]
+}

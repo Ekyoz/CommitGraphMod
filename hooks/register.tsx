@@ -1,0 +1,471 @@
+import { atom, read, update } from 'claude-code'
+import type { Elements, EngineInterface, Register } from 'claude-code'
+
+import type { Commit, FileChange, Screen, GraphSettings, Snapshot } from '../types'
+import { baseName, detailOf, diffOf, fetchAll, type Pulse, pulseOf, rootOf, searchCommits, sizeOf, snapshotOf, worktreeOf } from './git'
+import { WORKTREE } from './layout'
+import { type Kit, LINE_PX } from './parts'
+import { settingsScreen } from './screens'
+import { DEFAULTS, ROW_PX, settingsOf } from './settings'
+import { type Strings, stringsOf } from './strings'
+import { type Acts, diffPane, draw, glance, rowKey } from './view'
+
+const PANE = 'commit-graph'
+const DIFF_PANE = 'commit-graph-diff'
+/** The shortest wait a person can set; the settings say how many of these to let pass. */
+const TICK_MS = 1_000
+/** Git works at most one part of the time in this many and one. */
+const REST = 4
+/** Long enough to see where a new commit landed. */
+const FRESH_MS = 6_000
+const TYPING_MS = 250
+const DAY_MS = 86_400_000
+/** The app takes 262144 characters; it adds its own marks to ours. */
+const TREE_CHARS = 215_000
+/** How far past the screen's edges to draw, in screens, and how much to leave out: less and less, until the app takes it. */
+const BEST = { reach: 1.5, thrift: 0 }
+const LESSER = [
+  { reach: 1, thrift: 0 },
+  { reach: 0.5, thrift: 0 },
+  { reach: 0.5, thrift: 1 },
+  { reach: 0.25, thrift: 2 },
+]
+/** Older commits are read when fewer pixels than this are left under the screen, so that a quick scroll does not meet the end. */
+const AHEAD_PX = 3_000
+/** The Mac's own folder dialog, brought to the front. */
+const FOLDER_DIALOG = `function run([prompt, folder]) {
+  const app = Application.currentApplication()
+  app.includeStandardAdditions = true
+  app.activate()
+  return app.chooseFolder({ withPrompt: prompt, defaultLocation: Path(folder) }).toString()
+}`
+
+const snapshot = atom({ plugin: 'commit-graph', key: 'snapshot' } as const, null, { shape: 'snapshot-1' })
+const watch = atom(
+  { plugin: 'commit-graph', key: 'watch' } as const,
+  { picked: null, filter: null, page: 0, error: null, isLoaded: false },
+  { shape: 'watch-1' },
+)
+const selected = atom({ plugin: 'commit-graph', key: 'selected' } as const, null)
+const detail = atom({ plugin: 'commit-graph', key: 'detail' } as const, null, { shape: 'detail-1' })
+const found = atom({ plugin: 'commit-graph', key: 'found' } as const, null, { shape: 'found-1' })
+const diff = atom({ plugin: 'commit-graph', key: 'diff' } as const, null, { shape: 'diff-2' })
+const screen = atom({ plugin: 'commit-graph', key: 'screen' } as const, 'graph')
+const branchQuery = atom({ plugin: 'commit-graph', key: 'branchQuery' } as const, '')
+const settings = atom({ plugin: 'commit-graph', key: 'settings' } as const, DEFAULTS, { shape: 'settings-1' })
+const isFetching = atom({ plugin: 'commit-graph', key: 'isFetching' } as const, false)
+const isDismissed = atom({ plugin: 'commit-graph', key: 'isDismissed' } as const, false)
+const now = atom({ plugin: 'commit-graph', key: 'now' } as const, 0)
+
+// Module state: a reload loses it, which costs one more reading of the repo.
+let lastKey = ''
+let isReading = false
+let isStale = false
+/** What git last said, which is enough to read older commits. */
+let lastPulse: { root: string; pulse: Pulse } | null = null
+/** Where the pane was last seen scrolled to, in lines. */
+let scrolled = { offset: 0, bodyRows: 0 }
+/** No reading before this time. */
+let restsUntil = 0
+/** Commits already shown, by the view they were shown in: what is not there is new. */
+let seen: { view: string; hashes: Set<string> } = { view: '', hashes: new Set() }
+let typed = 0
+let sessionRoot: { cwd: string; root: string | null } = { cwd: '', root: null }
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+const words = async ($: EngineInterface): Promise<Strings> => stringsOf((await read($, settings)).language)
+
+/** Other sessions may have changed them since. */
+async function loadSettings($: EngineInterface): Promise<GraphSettings> {
+  const kept = settingsOf(await $.store.get('settings'))
+  if (JSON.stringify(kept) !== JSON.stringify(await read($, settings))) await update($, settings, () => kept)
+  return kept
+}
+
+async function saveSettings($: EngineInterface, next: GraphSettings): Promise<void> {
+  const before = await read($, settings)
+  await $.store.set('settings', next)
+  await update($, settings, () => next)
+  if (before.view !== next.view) await update($, watch, w => ({ ...w, filter: null, page: 0 }))
+  await refresh($)
+}
+
+/** The repo to draw: the one picked here, else the one the session works in. */
+async function currentRoot($: EngineInterface): Promise<string | null> {
+  const { picked } = await read($, watch)
+  if (picked) return picked
+  const cwd = await $.session.cwd()
+  // A folder that is no repo may become one, so only a found root is kept.
+  if (sessionRoot.cwd !== cwd || !sessionRoot.root) sessionRoot = { cwd, root: await rootOf($, cwd) }
+  return sessionRoot.root
+}
+
+function freshOf(view: string, commits: Commit[]): string[] {
+  const isSame = seen.view === view
+  const fresh = isSame ? commits.filter(c => !seen.hashes.has(c.hash)).map(c => c.hash) : []
+  seen = { view, hashes: new Set([...(isSame ? seen.hashes : []), ...commits.map(c => c.hash)]) }
+  return fresh
+}
+
+/** One look at the repo. It writes, and so redraws, only when something moved. For older commits alone, git is not asked what moved. */
+async function look($: EngineInterface, isForOlder: boolean): Promise<void> {
+  const root = await currentRoot($)
+  if (!root) {
+    const folder = await $.session.cwd()
+    if (lastKey === `none:${folder}`) return
+    lastKey = `none:${folder}`
+    await update($, snapshot, () => null)
+    await update($, watch, w => ({ ...w, error: null, isLoaded: true, folder }))
+    return
+  }
+  const shown = await read($, snapshot)
+  if (shown && shown.root !== root) await startOver($) // the session moved to another repo
+  const { view, order, remotes, tags } = await read($, settings)
+  const { filter: picked, page, error, isLoaded } = await read($, watch)
+  const filter = picked ?? view
+  const pulse = isForOlder && lastPulse?.root === root ? lastPulse.pulse : await pulseOf($, root)
+  lastPulse = { root, pulse }
+  const place = JSON.stringify([root, filter, page, order, remotes, tags])
+  const key = place + JSON.stringify(pulse)
+  if (key === lastKey && !error) return
+  const seenNow = await snapshotOf($, root, pulse, { filter, page, order, remotes, tags })
+  const fresh = freshOf(place, seenNow.commits)
+  const next: Snapshot = { ...seenNow, fresh }
+  lastKey = key
+  await update($, snapshot, () => next)
+  if (error || !isLoaded) await update($, watch, w => ({ ...w, error: null, isLoaded: true }))
+  if (fresh.length > 0) {
+    $.clock.after(FRESH_MS, () => update($, snapshot, s => (s ? { ...s, fresh: s.fresh.filter(h => !fresh.includes(h)) } : s)))
+  }
+  // The branch looked at was deleted: the page read is already the one of all branches.
+  if (filter.startsWith('refs/') && !next.branches.some(b => b.full === filter)) {
+    await update($, watch, w => (w.filter === filter ? { ...w, filter: 'all', page: 0 } : w))
+  }
+  await followSelection($, next)
+}
+
+/** Another repo: nothing chosen in the last one holds. */
+async function startOver($: EngineInterface): Promise<void> {
+  ++typed
+  await update($, selected, () => null)
+  await update($, found, () => null)
+  await update($, watch, w => ({ ...w, filter: null, page: 0, error: null }))
+}
+
+/** What is open follows the repo: the uncommitted files move, a rewritten commit goes. */
+async function followSelection($: EngineInterface, s: Snapshot): Promise<void> {
+  const open = await read($, selected)
+  if (open === null) return
+  if (open === WORKTREE) {
+    if (s.changes.length === 0) await update($, selected, () => null)
+    else await loadDetail($, s, open)
+  } else if (!s.commits.some(c => c.hash === open) && !(await read($, found))) await update($, selected, () => null)
+}
+
+/** Whether the end of the graph is near the screen with older commits left; if so, the next look reads them. */
+async function wantsOlder($: EngineInterface): Promise<boolean> {
+  const s = await read($, snapshot)
+  const { page, error } = await read($, watch)
+  if (!s?.hasOlder || error || sizeOf(page + 1) === sizeOf(page)) return false
+  if ((await read($, screen)) !== 'graph' || (await read($, found))) return false
+  const { rowHeight } = await read($, settings)
+  const screenEnd = (scrolled.offset + scrolled.bodyRows) * LINE_PX
+  if (scrolled.bodyRows === 0 || s.commits.length * ROW_PX[rowHeight] - screenEnd > AHEAD_PX) return false
+  await update($, watch, w => ({ ...w, page: page + 1 }))
+  return true
+}
+
+const refresh = ($: EngineInterface): Promise<void> => {
+  isStale = true
+  return catchUp($)
+}
+
+/** Reads what moved, then older commits for as long as the screen is near the end. One reading at a time. */
+async function catchUp($: EngineInterface): Promise<void> {
+  if (isReading) return
+  isReading = true
+  try {
+    while (isStale || (await wantsOlder($))) {
+      const isForOlder = !isStale
+      isStale = false
+      await look($, isForOlder)
+    }
+  } catch (error) {
+    const text = messageOf(error)
+    lastKey = ''
+    await update($, watch, w => (w.error === text ? w : { ...w, error: text, isLoaded: true }))
+  } finally {
+    isReading = false
+  }
+}
+
+async function poll($: EngineInterface): Promise<void> {
+  if (isReading) return
+  if (!(await $.ui.panes()).some(p => p.id === PANE)) return // closed: ask git nothing
+  const start = await $.clock.now()
+  if (start < restsUntil) return
+  const { refresh: seconds, autoFetch } = await loadSettings($)
+  const minute = Math.floor(start / 60_000) * 60_000
+  if ((await read($, now)) !== minute) await update($, now, () => minute)
+  await refresh($)
+  const end = await $.clock.now()
+  // A tick comes a little early or late; a repo slow to read is read less often.
+  restsUntil = Math.max(start + Number(seconds) * 1_000 - TICK_MS / 2, end + (end - start) * REST)
+  if (autoFetch !== 'off') await fetchWhenDue($, Number(autoFetch) * 60_000, end)
+}
+
+async function findCommit($: EngineInterface, hash: string): Promise<Commit | null> {
+  const s = await read($, snapshot)
+  const f = await read($, found)
+  return s?.commits.find(c => c.hash === hash) ?? f?.commits.find(c => c.hash === hash) ?? null
+}
+
+async function loadDetail($: EngineInterface, s: Snapshot, hash: string): Promise<void> {
+  try {
+    const commit = hash === WORKTREE ? null : await findCommit($, hash)
+    const next = commit
+      ? await detailOf($, s.root, commit)
+      : { hash, body: '', committer: '', files: await worktreeOf($, s.root, s.changes), isLoading: false }
+    if ((await read($, selected)) === hash) await update($, detail, () => next)
+  } catch (error) {
+    $.ui.toast(messageOf(error))
+  }
+}
+
+async function select($: EngineInterface, hash: string): Promise<void> {
+  const isOpen = (await read($, selected)) === hash
+  await update($, selected, () => (isOpen ? null : hash))
+  const s = await read($, snapshot)
+  if (!isOpen && s) await loadDetail($, s, hash)
+}
+
+async function search($: EngineInterface, text: string): Promise<void> {
+  const query = text.trim()
+  const turn = ++typed
+  if (query.length < 2) {
+    if (await read($, found)) await update($, found, () => null)
+    return
+  }
+  await $.clock.sleep(TYPING_MS)
+  if (turn !== typed) return // more was typed meanwhile
+  const s = await read($, snapshot)
+  if (!s) return
+  await update($, found, f => ({ query, commits: f?.commits ?? [], isLoading: true }))
+  try {
+    const commits = await searchCommits($, s.root, query)
+    if (turn === typed) await update($, found, () => ({ query, commits, isLoading: false }))
+  } catch (error) {
+    if (turn === typed) await update($, found, () => ({ query, commits: [], isLoading: false }))
+    $.ui.toast(messageOf(error))
+  }
+}
+
+function toTop($: EngineInterface): Promise<unknown> {
+  scrolled = { ...scrolled, offset: 0 }
+  return $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
+}
+
+async function show($: EngineInterface, next: Screen): Promise<void> {
+  await update($, branchQuery, () => '')
+  await update($, screen, () => next)
+  await toTop($)
+}
+
+/** `null` goes back to the session's own folder. */
+async function pick($: EngineInterface, root: string | null): Promise<void> {
+  await startOver($)
+  await update($, watch, w => ({ ...w, picked: root }))
+  await show($, 'graph')
+  await refresh($)
+}
+
+async function openPath($: EngineInterface, text: string): Promise<void> {
+  const home = (await $.env.get('HOME')) ?? ''
+  const path = text.trim().replace(/^~(?=\/|$)/, home)
+  if (!path) return
+  const root = await rootOf($, path)
+  if (root) await pick($, root)
+  else $.ui.toast((await words($)).notRepo(path))
+}
+
+async function chooseFolder($: EngineInterface): Promise<void> {
+  const t = await words($)
+  const { platform } = await $.session.info()
+  if (platform !== 'macos') return $.ui.toast(t.noFolderDialog)
+  const from = (await read($, snapshot))?.root ?? (await $.session.cwd())
+  const argv = ['osascript', '-l', 'JavaScript', '-e', FOLDER_DIALOG, t.chooseFolderPrompt, from]
+  const ran = await $.process.run(argv, { timeoutMs: 600_000 }).catch(() => null)
+  if (ran?.exitCode === 0) await openPath($, ran.stdout)
+  else if (!ran?.stderr.includes('-128')) $.ui.toast(t.noFolderDialog) // -128: the person cancelled
+}
+
+async function fetchRepo($: EngineInterface, isAsked: boolean): Promise<void> {
+  const s = await read($, snapshot)
+  if (!s || (await read($, isFetching))) return
+  await update($, isFetching, () => true)
+  try {
+    const problem = await fetchAll($, s.root)
+    if (problem && isAsked) $.ui.toast(`Fetch: ${problem}`)
+    await refresh($)
+  } catch (error) {
+    if (isAsked) $.ui.toast(`Fetch: ${messageOf(error)}`)
+  } finally {
+    await update($, isFetching, () => false)
+  }
+}
+
+/** The times are kept for all sessions, so that two on one repo do not both fetch. */
+async function fetchWhenDue($: EngineInterface, every: number, time: number): Promise<void> {
+  const root = (await read($, snapshot))?.root
+  if (!root) return
+  const kept = ((await $.store.get('fetchedAt')) ?? {}) as Record<string, number>
+  const last = kept[root]
+  if (last !== undefined && time - last < every) return
+  const recent = Object.entries(kept).filter(([, at]) => time - at < DAY_MS)
+  await $.store.set('fetchedAt', { ...Object.fromEntries(recent), [root]: time })
+  await fetchRepo($, false)
+}
+
+/** Shows the commit the work stands on, wherever the page and the filter are. */
+async function goToHead($: EngineInterface): Promise<void> {
+  const oid = (await read($, snapshot))?.branch.oid
+  if (!oid) return
+  ++typed
+  await update($, found, () => null)
+  await update($, screen, () => 'graph')
+  if (!(await read($, snapshot))?.commits.some(c => c.hash === oid)) {
+    await update($, watch, w => ({ ...w, filter: 'head', page: 0 }))
+    await refresh($)
+  }
+  if ((await read($, selected)) !== oid) await select($, oid)
+  await $.ui.scroll({ in: PANE, to: { key: rowKey(oid) }, block: 'center' }).catch(() => undefined)
+}
+
+async function openDiff($: EngineInterface, commit: Commit | null, file: FileChange): Promise<void> {
+  const s = await read($, snapshot)
+  if (!s) return
+  try {
+    const { context } = await read($, settings)
+    const next = await diffOf($, s.root, commit, file, context)
+    await update($, diff, () => next)
+    await $.ui.open({ id: DIFF_PANE, title: baseName(file.path) })
+  } catch (error) {
+    $.ui.toast(messageOf(error))
+  }
+}
+
+function actsOf($: EngineInterface, t: Strings): Acts {
+  return {
+    select: hash => select($, hash),
+    filter: async value => {
+      await startOver($)
+      await update($, watch, w => ({ ...w, filter: value }))
+      await show($, 'graph')
+      await refresh($)
+    },
+    search: query => void search($, query),
+    narrow: query => void update($, branchQuery, () => query),
+    fetch: () => fetchRepo($, true),
+    openDiff: (commit, file) => openDiff($, commit, file),
+    copy: async (commit, surface) => {
+      const { isCopied } = await $.ui.copy({ text: commit.hash, surface })
+      $.ui.toast(isCopied ? t.copied(commit.hash.slice(0, 7)) : t.notCopied)
+    },
+    mention: commit => $.prompt.fill({ text: t.mention(commit.hash.slice(0, 10), commit.subject), mode: 'insert' }),
+    show: next => show($, next),
+    goToHead: () => goToHead($),
+    chooseFolder: () => chooseFolder($),
+    followSession: () => pick($, null),
+    openPath: path => void openPath($, path),
+    set: async (key, value) => saveSettings($, { ...(await read($, settings)), [key]: value }),
+    reset: () => saveSettings($, DEFAULTS),
+  }
+}
+
+async function openPane($: EngineInterface): Promise<void> {
+  await $.ui.open({ id: PANE, title: (await words($)).title })
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    const { autoOpen, language } = await loadSettings($)
+    await update($, isFetching, () => false) // a fetch cut short by a reload never says it ended
+    await $.command.register({ name: 'commit-graph', description: stringsOf(language).commandHint })
+    void (async () => {
+      const isWanted = autoOpen && !(await read($, isDismissed))
+      if (isWanted && ((await read($, watch)).picked || (await rootOf($, e.cwd)))) await openPane($)
+      await poll($)
+    })()
+    $.clock.every(TICK_MS, () => poll($))
+    return next(e)
+  })
+
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    if (e.origin.kind === 'person') await update($, isDismissed, () => true)
+    return next(e)
+  })
+
+  on('ui.scroll', { component: 'Pane', requestId: PANE }, ($, e, next) => {
+    scrolled = { offset: e.offset, bodyRows: e.bodyRows }
+    void catchUp($)
+    return next(e)
+  })
+
+  on('command.run', { command: 'commit-graph' }, async $ => {
+    await update($, isDismissed, () => false)
+    await openPane($)
+    await refresh($)
+    const t = await words($)
+    const s = await read($, snapshot)
+    return { text: s ? t.openedRepo(s.name) : t.openedEmpty }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const set = await read($, settings)
+    const t = stringsOf(set.language)
+    if (e.surface === 'terminal') {
+      const { Text } = $.ui.resolve(e)
+      return <Text dimColor>{t.terminal}</Text>
+    }
+    const kit = $.ui.resolve(e) as Elements['desktop'] as Kit
+    const acts = actsOf($, t)
+    const isWidget = e.props.placement === 'widget'
+    const current = await read($, screen)
+    // Nothing of the repo is read here, so a commit landing meanwhile redraws no open menu.
+    if (current === 'settings' && !isWidget) return settingsScreen(kit, set, t, acts)
+    const model = {
+      snapshot: await read($, snapshot),
+      watch: await read($, watch),
+      now: (await read($, now)) || (await $.clock.now()),
+      settings: set,
+      t,
+    }
+    if (isWidget) return glance(kit, model)
+    const full = {
+      ...model,
+      screen: current,
+      query: await read($, branchQuery),
+      selected: await read($, selected),
+      detail: await read($, detail),
+      found: await read($, found),
+      isFetching: await read($, isFetching),
+      columns: e.props.bodyColumns,
+    }
+    const { offset, bodyRows } = e.props.scroll
+    scrolled = { offset, bodyRows }
+    // Each scroll asks for a drawing, so only the rows near the screen are in it: all of them would be
+    // past what the app takes.
+    const drawn = ({ reach, thrift }: typeof BEST) => {
+      const near = { from: (offset - bodyRows * reach) * LINE_PX, to: (offset + bodyRows * (1 + reach)) * LINE_PX }
+      return draw(kit, { ...full, near, thrift }, acts)
+    }
+    let tree = drawn(BEST)
+    for (const next of LESSER) {
+      if (JSON.stringify(tree).length <= TREE_CHARS) break
+      tree = drawn(next)
+    }
+    return tree
+  })
+
+  on('ui.render', { component: 'Pane', requestId: DIFF_PANE }, async ($, e) => diffPane($.ui.resolve(e), await read($, diff), await words($)))
+}
