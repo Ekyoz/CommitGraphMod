@@ -1,0 +1,201 @@
+// The drawings: the graph itself, as tiles of one continuous vector picture, and the small icons.
+import type { GraphSettings } from '../types'
+import { type Layout } from './layout'
+
+export const SUBROW = 22
+const PAD = 8
+/**
+ * Rows that come and go together as the pane scrolls, with one picture of the graph for each lot. The
+ * app takes no picture taller than 4096 px: this many rows, one of them open, stay well under.
+ */
+export const LOT = 20
+
+/** Mid tones: each reads at 3:1 or better on the app's light and dark panels. */
+const PALETTES = {
+  vivid: ['#3b86e8', '#c8761d', '#9a6be0', '#2b9d63', '#d9527f', '#1c98a8', '#a78a1b', '#dd5f45', '#6f7fe0', '#6d9a2c'],
+  soft: ['#7194c1', '#b58b5e', '#9278ba', '#59a17c', '#ba788e', '#509ea8', '#a5934d', '#bc8276', '#7881ba', '#819c58'],
+}
+const HEAD_COLOR = '#3b86e8'
+export const TAG_COLOR = '#a78a1b'
+
+/** The color of a line by its number; 0 is HEAD's. */
+export function colorOf(colors: GraphSettings['colors'], n: number): string {
+  if (colors === 'mono') return n === 0 ? HEAD_COLOR : '#85858c'
+  const palette = PALETTES[colors]
+  return palette[n % palette.length] ?? HEAD_COLOR
+}
+
+export type Geometry = {
+  /** Pixels between two lanes. */
+  step: number
+  /** Top of each row; one more entry than rows, the last the total height. */
+  tops: number[]
+  /** Height of a row, without what is open under it. */
+  row: number
+  lines: GraphSettings['lines']
+  colors: GraphSettings['colors']
+}
+
+export const laneX = (lane: number, step: number): number => PAD + lane * step
+export const lanesWidth = (lanes: number, step: number): number => Math.ceil(PAD * 2 + Math.max(0, lanes - 1) * step)
+
+/** `extra[row]` is the height of what is open under a row. */
+export function topsOf(rows: number, height: number, extra: Record<number, number>): number[] {
+  const tops = [0]
+  for (let row = 0; row < rows; row++) tops.push((tops[row] ?? 0) + height + (extra[row] ?? 0))
+  return tops
+}
+
+export type Node = { kind: 'commit' | 'merge' | 'head' | 'worktree'; isFresh: boolean }
+
+const n1 = (n: number) => String(Math.round(n * 10) / 10)
+
+type Piece = { from: number; to: number; d: string; color: number; isDashed: boolean }
+
+function piecesOf(layout: Layout, g: Geometry): Piece[] {
+  const ROW = g.row
+  const mid = (row: number) => (g.tops[row] ?? 0) + ROW / 2
+  const bottom = g.tops[g.tops.length - 1] ?? 0
+  const pieces: Piece[] = []
+  for (const { from, to, via, color, isDashed } of layout.links) {
+    const put = (y1: number, y2: number, d: string) => pieces.push({ from: y1, to: y2, d, color, isDashed })
+    const x1 = laneX(from.lane, g.step)
+    const xv = laneX(via, g.step)
+    const x2 = to ? laneX(to.lane, g.step) : xv
+    let y = mid(from.row)
+    const end = to ? mid(to.row) : bottom
+    const curve = (xa: number, ya: number, xb: number, yb: number) => {
+      if (g.lines === 'angular') return put(ya, yb, `M${n1(xa)} ${n1(ya)}L${n1(xb)} ${n1(yb)}`)
+      const bend = (yb - ya) * 0.5
+      put(ya, yb, `M${n1(xa)} ${n1(ya)}C${n1(xa)} ${n1(ya + bend)} ${n1(xb)} ${n1(yb - bend)} ${n1(xb)} ${n1(yb)}`)
+    }
+    // Next row, another lane: one curve does it.
+    if (to && to.row === from.row + 1 && end - y <= ROW && x1 !== x2) {
+      curve(x1, y, x2, end)
+      continue
+    }
+    if (x1 !== xv) {
+      const turn = Math.min(end, y + ROW)
+      curve(x1, y, xv, turn)
+      y = turn
+    }
+    const stop = xv === x2 ? end : end - ROW
+    if (stop > y) put(y, stop, `M${n1(xv)} ${n1(y)}V${n1(stop)}`)
+    if (xv !== x2) curve(xv, Math.max(y, stop), x2, end)
+  }
+  return pieces
+}
+
+/** The lots between two heights, and the one of a row to keep wherever it is. */
+export function lotsNear(tops: readonly number[], near: { from: number; to: number }, kept: number): number[] {
+  const rows = tops.length - 1
+  const lots: number[] = []
+  for (let lot = 0; lot * LOT < rows; lot++) {
+    const top = tops[lot * LOT] ?? 0
+    const bottom = tops[Math.min(rows, (lot + 1) * LOT)] ?? 0
+    if ((bottom >= near.from && top <= near.to) || (kept >= 0 && Math.floor(kept / LOT) === lot)) lots.push(lot)
+  }
+  return lots
+}
+
+export type Tile = { source: string; width: number; top: number; height: number }
+
+/** The graph as pictures, one for each lot: whatever row is open, the lines run on through all of them. */
+export function graphTiles(layout: Layout, g: Geometry, nodes: readonly Node[], lots: readonly number[]): Tile[] {
+  const ROW = g.row
+  const pieces = piecesOf(layout, g)
+  const tiles: Tile[] = []
+  for (const lot of lots) {
+    const top = g.tops[lot * LOT] ?? 0
+    const h = (g.tops[Math.min(g.tops.length - 1, (lot + 1) * LOT)] ?? 0) - top
+    const width = lanesWidth(Math.max(1, ...layout.widths.slice(lot * LOT, (lot + 1) * LOT)), g.step)
+    const isIn = (y1: number, y2: number) => y2 >= top - ROW && y1 <= top + h + ROW
+    const lines = new Map<string, { color: string; isHead: boolean; isDashed: boolean; d: string }>()
+    for (const p of pieces) {
+      if (!isIn(p.from, p.to)) continue
+      const color = colorOf(g.colors, p.color)
+      const key = `${color}${p.color === 0}${p.isDashed}`
+      const line = lines.get(key) ?? { color, isHead: p.color === 0, isDashed: p.isDashed, d: '' }
+      line.d += p.d
+      lines.set(key, line)
+    }
+    const holes: string[] = []
+    const dots: string[] = []
+    nodes.forEach((node, row) => {
+      const y = (g.tops[row] ?? 0) + ROW / 2
+      if (!isIn(y, y)) return
+      const at = `cx="${n1(laneX(layout.lanes[row] ?? 0, g.step))}" cy="${n1(y)}"`
+      const color = colorOf(g.colors, layout.colors[row] ?? 0)
+      const r = node.kind === 'merge' ? 3 : 4
+      // A dot sits on its line; a ring is hollow, so the line stops at it.
+      if (node.kind !== 'commit') holes.push(`<circle ${at} r="${node.kind === 'head' ? 6.5 : r}"/>`)
+      if (node.isFresh) dots.push(`<circle class="n" ${at} r="5" stroke="${color}"/>`)
+      if (node.kind === 'worktree') dots.push(`<circle ${at} r="4" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-width="1.5" stroke-dasharray="2 1.6"/>`)
+      else if (node.kind === 'merge') dots.push(`<circle ${at} r="3" fill="none" stroke="${color}" stroke-width="2"/>`)
+      else dots.push(`<circle ${at} r="4" fill="${color}"/>`)
+      if (node.kind === 'head') dots.push(`<circle ${at} r="6.5" fill="none" stroke="${color}" stroke-width="1.5"/>`)
+    })
+    const paths = [...lines.values()]
+      // HEAD's own line is drawn last, over what crosses it.
+      .sort((a, b) => Number(a.isHead) - Number(b.isHead))
+      .map(l => `<path d="${l.d}" stroke="${l.isDashed ? 'currentColor' : l.color}"${l.isDashed ? ' stroke-dasharray="2.5 3" stroke-opacity=".6"' : ''}/>`)
+      .join('')
+    const hasFresh = dots.some(d => d.includes('class="n"'))
+    const style = hasFresh
+      ? '<style>.n{fill:none;stroke-width:2;opacity:0;transform-box:fill-box;transform-origin:center}@media (prefers-reduced-motion:no-preference){.n{animation:n 1.4s ease-out 4}}@keyframes n{0%{opacity:.9;transform:scale(.8)}100%{opacity:0;transform:scale(2.6)}}</style>'
+      : ''
+    tiles.push({
+      width,
+      top,
+      height: h,
+      source:
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${h}" viewBox="0 ${top} ${width} ${h}">${style}` +
+        `<mask id="m" maskUnits="userSpaceOnUse" x="0" y="${top}" width="${width}" height="${h}"><path fill="#fff" d="M0 ${top}h${width}v${h}h-${width}z"/>${holes.join('')}</mask>` +
+        `<g fill="none" stroke-width="2" stroke-linecap="butt" mask="url(#m)">${paths}</g>${dots.join('')}</svg>`,
+    })
+  }
+  return tiles
+}
+
+/** An empty picture: it holds a size in pixels, which a Box counts in letters and lines. */
+export const BLANK = '<svg xmlns="http://www.w3.org/2000/svg"/>'
+
+/** A rounded plate that takes the size it is drawn at, so real text can sit on it. */
+export const plate = (color: string, isStrong: boolean): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"><rect width="100%" height="100%" rx="5" fill="${color}" fill-opacity="${isStrong ? '.36' : '.16'}"/></svg>`
+
+const ICONS = {
+  branch: 'M5 4.6v6.8M5 4.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2M5 14.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2M11.5 6.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2M11.5 6.6c0 2.6-6.5 1.6-6.5 4.8',
+  cloud: 'M4.6 12.5a3.1 3.1 0 0 1-.3-6.2 4 4 0 0 1 7.6 1 2.6 2.6 0 0 1-.4 5.2z',
+  tag: 'M2 2.8v4.6l6.3 6.3a1.2 1.2 0 0 0 1.7 0l3.7-3.7a1.2 1.2 0 0 0 0-1.7L7.4 2H2.8a.8.8 0 0 0-.8.8M5 5h.01',
+  repo: 'M3 12.6V3.4A1.4 1.4 0 0 1 4.4 2H13v12H4.4A1.4 1.4 0 0 1 3 12.6m0 0a1.4 1.4 0 0 1 1.4-1.4H13',
+  folder: 'M2 12V4a1 1 0 0 1 1-1h3.2l1.6 2H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1',
+  sliders: 'M2 5h6M11.6 5H14M2 11h2.4M8 11h6M9.8 3.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6M6.2 9.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6',
+  chevron: 'M4.5 6.5 8 10l3.5-3.5',
+  check: 'M3.5 8.5 6.6 11.5 12.5 5',
+  all: 'M4 2v12M4 5.5c0 3 7.5 1.5 7.5 5V14M8 2v3.5',
+} as const
+export type IconName = keyof typeof ICONS
+
+export const icon = (name: IconName, color = 'currentColor'): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="${ICONS[name]}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round"/></svg>`
+
+const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+export function initialsOf(name: string): string {
+  const words = name.replace(/\[bot\]$/i, '').split(/[\s._-]+/).filter(w => /[\p{L}\p{N}]/u.test(w))
+  const [first = '?', last = ''] = [words[0], words.length > 1 ? words[words.length - 1] : '']
+  return (([...first][0] ?? '?') + ([...last][0] ?? '')).toUpperCase()
+}
+
+/** Always the same color for the same person. */
+export function avatar(name: string, key: string): string {
+  let hash = 7
+  for (const char of key || name) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0
+  const text = initialsOf(name)
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18"><circle cx="9" cy="9" r="9" fill="hsl(${hash % 360} 42% 42%)"/><text x="9" y="11.8" text-anchor="middle" font-family="system-ui" font-size="8" font-weight="600" fill="#fff">${escapeXml(text)}</text></svg>`
+}
+
+/** A switch, drawn as the app draws one: on in the accent, off in the ink. */
+export const toggle = (isOn: boolean): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 18"><rect width="30" height="18" rx="9" fill="${isOn ? HEAD_COLOR : 'currentColor'}"${isOn ? '' : ' fill-opacity=".28"'}/><circle cx="${isOn ? 21 : 9}" cy="9" r="6.5" fill="#fff"/></svg>`
