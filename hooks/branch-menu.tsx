@@ -3,7 +3,7 @@ import type { RenderElement } from 'claude-code'
 
 import type { BranchInfo, BranchMenu, Snapshot } from '../types'
 import { type BranchActs, GONE, goneOf, isCurrent, isFree } from './branch-acts'
-import { glyph, held, hit, type Kit, type PressArgument } from './parts'
+import { glyph, held, hit, type Kit, type PressArgument, tools } from './parts'
 import type { Strings } from './strings'
 import type { IconName } from './svg'
 import type { Surface } from './view'
@@ -13,6 +13,10 @@ const NAMED = 6
 /** A button of the app, with its margins. */
 const BUTTON_PX = 28
 const ITEM_PX = 28
+/** A line with a button and its margins, so that it keeps its height when the button goes. */
+const STRIP_PX = 44
+/** Under this, two buttons with their words leave no room for the sentence beside them. */
+const WORDS_COLUMNS = 36
 /** What reads as a danger on light and dark panels alike. */
 const DANGER = '#e5484d'
 
@@ -45,11 +49,11 @@ function question(kit: Kit, t: Strings, m: BranchMenu, ask: string, acts: Branch
   const words = t.branch
   return (
     <Box flexDirection="column" gap="xs">
-      <Text size="footnote">{m.step === 'lost' ? words.lost(m.lost, m.targets.length > 1) : ask}</Text>
+      <Text size="footnote">{m.step === 'lost' ? words.lost(m.lost, false) : ask}</Text>
       {problem(kit, m)}
       {buttons(kit, t, m, [
         m.step === 'lost' ? button(kit, 'anyway', words.anyway, () => acts.yes()) : button(kit, 'yes', words.delete, () => acts.yes()),
-        button(kit, 'cancel', words.cancel, () => (m.of === GONE ? acts.close() : acts.toActions())),
+        button(kit, 'cancel', words.cancel, () => acts.toActions()),
       ])}
     </Box>
   )
@@ -163,45 +167,85 @@ export function branchMenu(
   )
 }
 
-/** The local branches left behind by a delete on the remote, and the button that deletes them all. */
-export function goneLine(kit: Kit, t: Strings, m: BranchMenu | null, s: Snapshot, acts: BranchActs) {
+type Strip = {
+  key: string
+  name: IconName
+  says: string
+  /** What there is to press, each with the icon it takes when words have no room. */
+  presses: { key: string; name: IconName; label: string; press: Press }[]
+  details?: string
+  menu?: BranchMenu | null
+}
+
+/** A line at the head of the list: what it says, its buttons at the right end whatever it says, and the details under it. */
+function strip(kit: Kit, t: Strings, columns: number, { key, name, says, presses, details, menu: m }: Strip) {
   const { Box, Text } = kit
-  const words = t.branch
-  const gone = goneOf(s)
-  const isAsking = m?.of === GONE && (m.step === 'delete' || m.step === 'lost')
-  if (gone.length === 0) return null
-  const named = (isAsking ? m.targets : gone).map(b => b.name)
   return (
-    <Box key="gone" flexDirection="column" paddingX="xs" paddingY="xs" backgroundColor="userMessageBackgroundHover">
-      {isAsking ? (
-        question(kit, t, m, words.askGone(named.slice(0, NAMED).join(', '), Math.max(0, named.length - NAMED)), acts)
-      ) : (
-        <Box alignItems="center" gap="xs">
-          {glyph(kit, 'cloudOff')}
-          <Box flexGrow={1} flexShrink={1}>
-            <Text size="footnote">{words.gone(gone.length)}</Text>
-          </Box>
-          {button(kit, 'clean', words.clean, () => acts.askDelete(GONE, gone))}
+    <Box key={key} flexDirection="column" paddingX="xs" paddingY="xs" backgroundColor="userMessageBackgroundHover">
+      <Box key={`${key}:line`} alignItems="center" gap="xs" minHeight={held(STRIP_PX)}>
+        {glyph(kit, name)}
+        <Box flexGrow={1} flexShrink={1}>
+          <Text size="footnote">{says}</Text>
         </Box>
-      )}
-      {!isAsking && m?.of === GONE ? problem(kit, m) : null}
+        <Box flexShrink={0} alignItems="center" gap="xs">
+          {m?.isBusy ? (
+            <Text size="footnote" dimColor>
+              {t.branch.working}
+            </Text>
+          ) : presses.length > 1 && columns < WORDS_COLUMNS ? (
+            tools(kit, presses.map(p => ({ ...p, key: `act:${p.key}`, press: async e => void (await p.press(e)) })), true)
+          ) : (
+            presses.map(p => button(kit, p.key, p.label, p.press))
+          )}
+        </Box>
+      </Box>
+      {details ? (
+        <Text size="footnote" dimColor={m?.step !== 'lost'}>
+          {details}
+        </Text>
+      ) : null}
+      {m ? problem(kit, m) : null}
     </Box>
   )
 }
 
+/** The local branches left behind by a delete on the remote, and the button that deletes them all. */
+export function goneLine(kit: Kit, t: Strings, m: BranchMenu | null, s: Snapshot, acts: BranchActs, columns: number) {
+  const words = t.branch
+  const gone = goneOf(s)
+  if (gone.length === 0) return null
+  const menu = m?.of === GONE ? m : null
+  const line = { key: 'gone', name: 'cloudOff', menu } as const
+  if (menu?.step !== 'delete' && menu?.step !== 'lost') {
+    const presses: Strip['presses'] = [{ key: 'clean', name: 'trash', label: words.clean, press: () => acts.askDelete(GONE, gone) }]
+    return strip(kit, t, columns, { ...line, says: words.gone(gone.length), presses })
+  }
+  const isLost = menu.step === 'lost'
+  const names = menu.targets.map(b => b.name)
+  return strip(kit, t, columns, {
+    ...line,
+    says: isLost ? words.askAnyway : words.askGone,
+    presses: [
+      { key: isLost ? 'anyway' : 'yes', name: 'trash', label: words.delete, press: () => acts.yes() },
+      { key: 'cancel', name: 'close', label: words.cancel, press: () => acts.close() },
+    ],
+    details: isLost ? words.lost(menu.lost, names.length > 1) : words.names(names.slice(0, NAMED).join(', '), Math.max(0, names.length - NAMED)),
+  })
+}
+
 /** The branches deleted last. Git forgets them, so their hashes stay here until waved away. */
-export function deletedLine(kit: Kit, t: Strings, deleted: BranchInfo[], acts: BranchActs) {
-  const { Box, Text } = kit
+export function deletedLine(kit: Kit, t: Strings, deleted: BranchInfo[], acts: BranchActs, columns: number) {
   const words = t.branch
   if (deleted.length === 0) return null
   const names = deleted.slice(0, NAMED).map(b => `${b.name} (${b.oid.slice(0, 7)})`)
-  return (
-    <Box key="deleted" flexDirection="column" gap="xs" paddingX="xs" paddingY="xs" backgroundColor="userMessageBackgroundHover">
-      <Text size="footnote">{words.wereDeleted(names.join(', '), Math.max(0, deleted.length - NAMED))}</Text>
-      <Box alignItems="center" gap="xs">
-        {button(kit, 'restore', words.restore, () => acts.restore())}
-        {button(kit, 'forget', words.forget, () => acts.forget())}
-      </Box>
-    </Box>
-  )
+  return strip(kit, t, columns, {
+    key: 'deleted',
+    name: 'trash',
+    says: words.wereDeleted(deleted.length),
+    presses: [
+      { key: 'restore', name: 'undo', label: words.restore, press: () => acts.restore() },
+      { key: 'forget', name: 'check', label: words.forget, press: () => acts.forget() },
+    ],
+    details: words.names(names.join(', '), Math.max(0, deleted.length - NAMED)),
+  })
 }

@@ -184,6 +184,7 @@ const ICONS = {
   track: 'M8 2.6v7M5.2 7 8 9.8 10.8 7M3 13.2h10',
   plus: 'M8 3v10M3 8h10',
   pencil: 'M10.6 3.2l2.2 2.2-7.4 7.4-2.8.6.6-2.8zM9.2 4.6l2.2 2.2',
+  undo: 'M5.8 3 2.6 6.2l3.2 3.2M2.8 6.2h6.6a3.6 3.6 0 0 1 0 7.2H6.2',
   trash: 'M3 4.4h10M6.2 4.2V2.8h3.6v1.4M4.4 4.6l.6 8.2h6l.6-8.2M6.8 7v3.4M9.2 7v3.4',
 } as const
 export type IconName = keyof typeof ICONS

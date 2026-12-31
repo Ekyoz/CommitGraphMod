@@ -772,6 +772,47 @@ test('the branches open over the graph, and a press beside them closes what is o
   await ui.unmount()
 })
 
+test('the clean up asks on its own line: the buttons take the place of the button', async ($, on) => {
+  const { ui, answer, says } = await branchPane($, on, {
+    branches: ['main', 'a', 'b', 'c', 'origin/main'],
+    upstreams: Object.fromEntries(['a', 'b', 'c'].map(name => [name, `refs/remotes/origin/${name}`])),
+    lost: { b: 3 },
+  })
+  type Node = { type: string; props: Record<string, unknown>; children?: unknown[] }
+  const inside = (node: unknown): Node[] => (node && typeof node === 'object' ? [node as Node, ...((node as Node).children ?? []).flatMap(inside)] : [])
+  /** The row that holds the sentence and its buttons: it never wraps, and the buttons end it. */
+  const line = async (key: string) => {
+    const row = inside(await ui.drawn()).find(n => n.props.key === `${key}:line`)
+    expect(row?.props.flexWrap).toBeUndefined()
+    const buttons = inside(row?.children?.at(-1)).filter(n => n.type === 'Button')
+    return { buttons: buttons.map(n => String(n.props.key).slice(4)), words: inside(row?.children?.[1]).filter(n => n.type === 'Text').map(n => String(n.children?.[0])) }
+  }
+  const hasIcons = async (key: string) => {
+    const buttons = inside(inside(await ui.drawn()).find(n => n.props.key === `${key}:line`)).filter(n => n.type === 'Button')
+    return buttons.every(b => inside(b).some(n => n.type === 'Svg'))
+  }
+  expect((await line('gone')).buttons).toEqual(['clean'])
+  await ui.press({ key: 'act:clean' })
+  const asked = await line('gone')
+  expect(asked.buttons).toEqual(['yes', 'cancel'])
+  // The names have a line of their own, so however long, they move no button.
+  expect(asked.words).toEqual(['Delete here too?'])
+  expect(await says(/^a, b, c$/)).toBe(true)
+  await answer('yes')
+  const again = await line('gone')
+  expect(again.buttons).toEqual(['anyway', 'cancel'])
+  expect(again.words).toEqual(['Delete anyway?'])
+  // Too narrow for two words beside the sentence: the same buttons, as icons.
+  expect(await hasIcons('gone')).toBe(false)
+  await ui.redraw({ ...PANE.props, bodyColumns: 34 })
+  expect((await line('gone')).buttons).toEqual(['anyway', 'cancel'])
+  expect(await hasIcons('gone')).toBe(true)
+  await answer('anyway')
+  expect((await line('deleted')).buttons).toEqual(['restore', 'forget'])
+  expect(await hasIcons('deleted')).toBe(true)
+  await ui.unmount()
+})
+
 test('a branch goes after one yes, and its hash is told', async ($, on) => {
   const { ui, acts, answer, changes, says } = await branchPane($, on, { branches: ['main', 'feat/x'], oids: { 'feat/x': hashOf(2) } })
   await ui.press({ key: 'menu:refs/heads/feat/x' })

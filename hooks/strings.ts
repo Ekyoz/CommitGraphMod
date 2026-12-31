@@ -64,13 +64,15 @@ export type Strings = {
     isGone: string
     gone: (n: number) => string
     clean: string
-    askGone: (names: string, more: number) => string
+    askGone: string
+    askAnyway: string
+    names: (names: string, more: number) => string
     switched: (name: string) => string
     created: (name: string) => string
     renamed: (from: string, to: string) => string
     deleted: (names: string[]) => string
     moved: string
-    wereDeleted: (names: string, more: number) => string
+    wereDeleted: (n: number) => string
     restore: string
     forget: string
     restored: (names: string[]) => string
@@ -192,13 +194,15 @@ const en: Strings = {
     isGone: 'Deleted on the remote',
     gone: n => `${plural(n, 'branch is', 'branches are')} gone from the remote.`,
     clean: 'Clean up',
-    askGone: (names, more) => `Delete here too: ${names}${more > 0 ? `, and ${more} more` : ''}?`,
+    askGone: 'Delete here too?',
+    askAnyway: 'Delete anyway?',
+    names: (names, more) => `${names}${more > 0 ? `, and ${more} more` : ''}`,
     switched: name => `Now on ${name}`,
     created: name => `Branch ${name} created`,
     renamed: (from, to) => `${from} is now ${to}`,
     deleted: names => (names.length > 5 ? `${names.length} branches deleted` : `Deleted: ${names.join(', ')}`),
     moved: 'This branch moved meanwhile, so it was kept.',
-    wereDeleted: (names, more) => `Deleted: ${names}${more > 0 ? `, and ${more} more` : ''}.`,
+    wereDeleted: n => `${plural(n, 'branch', 'branches')} deleted.`,
     restore: 'Restore',
     forget: 'OK',
     restored: names => (names.length > 5 ? `${names.length} branches are back` : `Back: ${names.join(', ')}`),
@@ -352,13 +356,15 @@ const fr: Strings = {
     isGone: 'Supprimée à distance',
     gone: n => `${pluriel(n, 'branche n’existe', 'branches n’existent')} plus à distance.`,
     clean: 'Nettoyer',
-    askGone: (names, more) => `Supprimer aussi ici : ${names}${more > 0 ? `, et ${more} de plus` : ''} ?`,
+    askGone: 'Supprimer aussi ici ?',
+    askAnyway: 'Supprimer quand même ?',
+    names: (names, more) => `${names}${more > 0 ? `, et ${more} de plus` : ''}`,
     switched: name => `Tu es sur ${name}`,
     created: name => `Branche ${name} créée`,
     renamed: (from, to) => `${from} s’appelle maintenant ${to}`,
     deleted: names => (names.length > 5 ? `${names.length} branches supprimées` : `Supprimé : ${names.join(', ')}`),
     moved: 'Cette branche a bougé entre-temps, elle est donc gardée.',
-    wereDeleted: (names, more) => `Supprimé : ${names}${more > 0 ? `, et ${more} de plus` : ''}.`,
+    wereDeleted: n => `${pluriel(n, 'branche supprimée', 'branches supprimées')}.`,
     restore: 'Restaurer',
     forget: 'OK',
     restored: names => (names.length > 5 ? `${names.length} branches sont revenues` : `De retour : ${names.join(', ')}`),

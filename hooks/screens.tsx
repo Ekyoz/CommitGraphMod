@@ -229,8 +229,8 @@ export function branchList(kit: Kit, m: HeaderModel, near: { from: number; to: n
       <Box key="branches-card" flexDirection="column" gap="xs" width={columns} borderStyle="round" borderColor="promptBorder" paddingX="xs" paddingY="xs" backgroundColor="userMessageBackground">
         {/* What is laid over something else must hold something laid itself, or the app paints it under. */}
         <Box position="absolute" />
-        {goneLine(kit, t, m.menu, s, acts.branch)}
-        {deletedLine(kit, t, m.deleted, acts.branch)}
+        {goneLine(kit, t, m.menu, s, acts.branch, columns)}
+        {deletedLine(kit, t, m.deleted, acts.branch, columns)}
         <Input key="narrow" placeholder={t.filterBranches} onInput={value => acts.narrow(value)} onSubmit={value => acts.narrow(value)} />
         <Box flexDirection="column">
           {query ? null : (
