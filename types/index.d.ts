@@ -112,6 +112,14 @@ export type Detail = {
   isLoading: boolean
 }
 
+/** What the person unfolded, or closed, under the open row. */
+export type Folds = {
+  message: boolean
+  files: boolean
+  /** The folders whose files are put away. */
+  closed: string[]
+}
+
 export type Found = { query: string; commits: Commit[]; isLoading: boolean }
 
 /** What stands in for a diff, or beside one that was cut. */
@@ -162,6 +170,7 @@ declare module 'claude-code' {
       /** The open row: a commit's hash, `worktree`, or null. */
       selected: string | null
       detail: Shaped<Detail | null>
+      folds: Shaped<Folds>
       found: Shaped<Found | null>
       diff: Shaped<DiffView | null>
       screen: Screen

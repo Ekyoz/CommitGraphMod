@@ -19,7 +19,7 @@ const PANE = {
 const hashOf = (n: number) => String(n).repeat(40)
 const HEAD = hashOf(3)
 
-type Repo = { root: string | null; cwd: string; branches: string[]; deleted: string[]; upstreams: Record<string, string>; worktrees: Record<string, string>; oids: Record<string, string>; lost: Record<string, number>; floating: number; onRemote: string | null; refusal: string; stuck: string; onChange: () => Promise<unknown>; state: 'busy' | 'waiting' | 'idle'; platform: 'macos' | 'windows'; copied: string[]; status: string; log: string[]; asked: string[]; toasts: string[]; opened: string[]; stored: Map<string, unknown>; isBroken: boolean }
+type Repo = { root: string | null; cwd: string; branches: string[]; deleted: string[]; upstreams: Record<string, string>; worktrees: Record<string, string>; oids: Record<string, string>; lost: Record<string, number>; floating: number; onRemote: string | null; refusal: string; stuck: string; onChange: () => Promise<unknown>; state: 'busy' | 'waiting' | 'idle'; platform: 'macos' | 'windows'; copied: string[]; status: string; log: string[]; body: string; files: string[]; asked: string[]; toasts: string[]; opened: string[]; stored: Map<string, unknown>; isBroken: boolean }
 
 /** The engine and git, as this mod sees them: a repo of three commits on `main`. */
 function repo(on: On, given: Partial<Repo> = {}) {
@@ -43,6 +43,8 @@ function repo(on: On, given: Partial<Repo> = {}) {
     copied: [],
     status: `# branch.oid ${HEAD}\0# branch.head main\0`,
     log: [line(3, 'third'), line(2, 'second'), line(1, 'first')],
+    body: 'Why it was done.',
+    files: ['src/a.ts'],
     asked: [],
     toasts: [],
     opened: [],
@@ -136,9 +138,9 @@ function repo(on: On, given: Partial<Repo> = {}) {
       const listed = r.log.slice(from, from + numberOf('--max-count=', Infinity))
       return out(listed.filter(l => !args.some(a => a.startsWith('--grep=')) || l.includes('second')).join('\n'))
     }
-    if (args[0] === 'show') return out('Ada\x1fWhy it was done.\n')
-    if (args[0] === 'diff-tree' && args.includes('--name-status')) return out('M\0src/a.ts\0')
-    if (args[0] === 'diff-tree' && args.includes('--numstat')) return out('2\t1\tsrc/a.ts\0')
+    if (args[0] === 'show') return out(`Ada\x1f${r.body}\n`)
+    if (args[0] === 'diff-tree' && args.includes('--name-status')) return out(r.files.map(f => `M\0${f}\0`).join(''))
+    if (args[0] === 'diff-tree' && args.includes('--numstat')) return out(r.files.map(f => `2\t1\t${f}\0`).join(''))
     if (args[0] === 'diff-tree' || args[0] === 'diff') return out('@@ -1 +1 @@\n-a\n+b\n')
     return out('', 1)
   })
@@ -237,6 +239,200 @@ test('an open commit is copied, or opened on the web, by buttons that say their 
   r.platform = 'windows'
   await ui.press({ key: 'web' })
   expect(r.copied.at(-1)).toBe(`https://github.com/me/app/commit/${HEAD}`)
+  await ui.unmount()
+})
+
+type Drawn = { type: string; props: Record<string, unknown>; children: (Drawn | string)[] }
+
+/** The height of what is drawn in the graph, by its rows, and the one it says it has. */
+async function heights(ui: Mounted<'desktop', 'Pane'>): Promise<{ drawn: number; said: number }> {
+  const boxes = (e: Drawn | undefined) => (e?.children ?? []).filter((c): c is Drawn => typeof c !== 'string' && c.type === 'Box' && c.props.position !== 'absolute')
+  const px = (e: Drawn | undefined) => Number(e?.props.minHeight ?? 0) * LINE_PX
+  const all = (await ui.find({ key: 'stage' })) as Drawn | undefined
+  const drawn = boxes(all).reduce((sum, lot) => sum + (px(lot) || boxes(lot).reduce((n, row) => n + px(row), 0)), 0)
+  return { drawn: Math.round(drawn), said: Math.round(px(all)) }
+}
+
+test('an open commit tells in full what its row cuts: the subject, and the names of its branches', async ($, on) => {
+  const subject = 'feat(logs)!: one logging system, with a level for each source and a format for each place it is read'
+  const branch = 'chore/a-branch-with-a-name-as-long-as-people-write-them'
+  const { clock } = repo(on, { log: [[HEAD, '', 'Ada', 'ada@x', '100', subject].join('\x1f')], branches: ['main', branch] })
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  const texts = async () => ((await ui.findAll({ type: 'Text' })) as Drawn[]).map(e => e.children.join(''))
+  expect(await texts()).not.toContain(branch)
+  await ui.press({ key: rowKey(HEAD) })
+  const title = ((await ui.findAll({ type: 'Text' })) as Drawn[]).filter(e => e.props.size === 'body').map(e => e.children.join(''))
+  expect(title.length).toBeGreaterThan(1)
+  expect(title.join(' ')).toBe(subject)
+  expect(await texts()).toContain(branch)
+  await ui.unmount()
+})
+
+test('a long message shows its start, then all of it, then its start again', async ($, on) => {
+  const { clock } = repo(on, { body: Array.from({ length: 20 }, (_, n) => `- item ${n}`).join('\n') })
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: rowKey(HEAD) })
+  const item = (n: number) => ui.find({ type: 'Text', text: `• item ${n}` })
+  expect(await item(0)).toBeDefined()
+  expect(await item(19)).toBeUndefined()
+  await ui.press({ key: 'fold:message' })
+  expect(await item(19)).toBeDefined()
+  await ui.press({ key: 'fold:message' })
+  expect(await item(19)).toBeUndefined()
+  // Another commit starts folded.
+  await ui.press({ key: 'fold:message' })
+  await ui.press({ key: rowKey(hashOf(2)) })
+  await ui.press({ key: rowKey(HEAD) })
+  expect(await item(19)).toBeUndefined()
+  await ui.unmount()
+})
+
+test('many files are listed by folder, and a folder can be put away', async ($, on) => {
+  const files = ['README.md', ...[1, 2, 3].map(n => `src/deep/f${n}.ts`), ...[1, 2, 3].map(n => `docs/d${n}.md`)]
+  const { clock } = repo(on, { files })
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: rowKey(HEAD) })
+  const keys = async () => ((await ui.findAll({ type: 'Button' })) as Drawn[]).map(e => String(e.props.key)).filter(key => /^(file|folder):/.test(key))
+  expect(await keys()).toEqual(['file:README.md', 'folder:docs', 'file:docs/d1.md', 'file:docs/d2.md', 'file:docs/d3.md', 'folder:src/deep', 'file:src/deep/f1.ts', 'file:src/deep/f2.ts', 'file:src/deep/f3.ts'])
+  await ui.press({ key: 'folder:docs' })
+  expect(await keys()).toEqual(['file:README.md', 'folder:docs', 'folder:src/deep', 'file:src/deep/f1.ts', 'file:src/deep/f2.ts', 'file:src/deep/f3.ts'])
+  const { drawn, said } = await heights(ui)
+  expect(drawn).toBe(said)
+  await ui.press({ key: 'folder:docs' })
+  expect((await keys()).length).toBe(9)
+  await ui.unmount()
+})
+
+/** The app draws nothing past these: the characters of a drawing, its own marks included, and the lines a Box is high. */
+const MOST_CHARS = 262_144
+const MOST_LINES = 10_000
+
+test('a commit of thousands of files opens in one drawing, at any place in it and on any screen', async ($, on) => {
+  const files = Array.from({ length: 3_000 }, (_, n) => `services/billing/src/main/java/com/example/company/billing/internal/${Math.floor(n / 50)}/AbstractInvoiceReconciliationServiceFactory${n}.java`)
+  const { r, clock } = repo(on, { files, branches: ['main', ...Array.from({ length: 300 }, (_, n) => `release/@acme/package-${n}@3.12.0`)] })
+  on('ui.scroll', () => ({}))
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: rowKey(HEAD) })
+  const count = async () => (await ui.findAll({ type: 'Button' })).filter(e => String(e.props.key).startsWith('file:')).length
+  expect(await count()).toBeLessThan(35)
+  await ui.press({ key: 'fold:files' })
+  for (const bodyRows of [40, 75, 105, 130]) {
+    for (const bodyColumns of [40, 60, 200]) {
+      for (const offset of [0, 400, 1_000]) {
+        await ui.redraw({ ...PANE.props, bodyColumns, scroll: { offset, bodyRows } })
+        expect(JSON.stringify(await ui.drawn()).length).toBeLessThan(MOST_CHARS)
+        expect(await count()).toBeGreaterThan(20)
+        const { drawn, said } = await heights(ui)
+        expect(drawn).toBe(said)
+      }
+    }
+  }
+  expect(r.toasts).toEqual([])
+  await ui.unmount()
+})
+
+test('the longest history with the tallest commit open stays under what the app takes', async ($, on) => {
+  const { hash, log, status } = historyOf(MOST)
+  const [first = '', ...others] = log
+  const { clock } = repo(on, {
+    log: [first.replace(/number.*/, 'a subject that never ends '.repeat(100)), ...others],
+    status,
+    files: Array.from({ length: 3_000 }, (_, n) => `src/${Math.floor(n / 50)}/${n}.ts`),
+    body: 'a line\n\n'.repeat(3_000),
+    branches: ['main', ...Array.from({ length: 300 }, (_, n) => `release/@acme/package-${n}@3.12.0`)],
+    oids: { main: hash(MOST) },
+    stored: new Map([['settings', { rowHeight: 'roomy' }]]),
+  })
+  on('ui.scroll', () => ({}))
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  for (let page = 0; page < 10; page++) {
+    await scroll($, ui, MOST * ROW_PX.roomy)
+    await clock.settle()
+  }
+  await scroll($, ui, 0)
+  await ui.press({ key: rowKey(hash(MOST)) })
+  const before = (await heights(ui)).said
+  expect(before).toBeGreaterThan(MOST * ROW_PX.roomy)
+  await ui.press({ key: 'fold:message' })
+  await ui.redraw({ ...PANE.props, scroll: { offset: 300, bodyRows: 40 } })
+  await ui.press({ key: 'fold:files' })
+  const { said } = await heights(ui)
+  expect(said).toBeGreaterThan(before + 20_000)
+  expect(said / LINE_PX).toBeLessThan(MOST_LINES)
+  expect(await ui.find({ type: 'Text', text: /more file/ })).toBeUndefined() // far below: it is not drawn
+  await ui.unmount()
+})
+
+test('what closes above what was pressed never leaves the pane somewhere else', async ($, on) => {
+  const { hash, log, status } = historyOf(150)
+  const { clock } = repo(on, { log, status, files: Array.from({ length: 300 }, (_, n) => `src/${n}.ts`) })
+  on('ui.scroll', () => ({}))
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  /** Whether the pane was moved: it waits for the app to draw first, where all else is done at once. */
+  const isMovedBy = async (key: string) => {
+    let isDone = false
+    const pressed = ui.press({ key }).then(() => (isDone = true))
+    await clock.settle()
+    const isWaiting = !isDone
+    for (let k = 0; k < 40; k++) await clock.advance(30)
+    await pressed
+    return isWaiting
+  }
+  expect(await isMovedBy(rowKey(hash(150)))).toBe(false)
+  expect(await isMovedBy('fold:files')).toBe(false)
+  await scroll($, ui, 6_300)
+  expect(await isMovedBy('fold:files')).toBe(true)
+
+  // Nor does another commit, opened from under a long one.
+  await scroll($, ui, 0)
+  await isMovedBy('fold:files')
+  await scroll($, ui, 6_300)
+  expect(await isMovedBy(rowKey(hash(149)))).toBe(true)
+  expect(await ui.find({ key: 'copy' })).toBeDefined()
+  // One above it stays where it is.
+  await scroll($, ui, 0)
+  expect(await isMovedBy(rowKey(hash(150)))).toBe(false)
+  await ui.unmount()
+})
+
+test('scrolling through what is open asks for no older commit', async ($, on) => {
+  const { hash, log, status } = historyOf(900)
+  const { r, clock } = repo(on, { log, status, files: Array.from({ length: 900 }, (_, n) => `src/${n}.ts`) })
+  on('ui.scroll', () => ({}))
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: rowKey(hash(900)) })
+  await ui.press({ key: 'fold:files' })
+  await scroll($, ui, 15_000)
+  expect(r.asked.filter(a => a.startsWith('log')).length).toBe(1)
+  await scroll($, ui, 900 * 22 + 180 * ROW_PX.normal)
+  expect(r.asked.filter(a => a.startsWith('log')).length).toBeGreaterThan(1)
+  await ui.unmount()
+})
+
+test('with the branches open, a press on what is under them only closes them', async ($, on) => {
+  const { clock } = repo(on, { files: Array.from({ length: 60 }, (_, n) => `src/${n}.ts`) })
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: rowKey(HEAD) })
+  await ui.press({ key: 'branches' })
+  await ui.press({ key: 'fold:files' })
+  expect(await ui.find({ key: 'line:refs/heads/main' })).toBeUndefined()
+  expect(await ui.find({ key: 'file:src/59.ts' })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -383,12 +579,8 @@ test('the graph and the branch list keep their height without their pictures', a
   await ui.press({ key: rowKey(HEAD) })
   expect(await heightOf('stage')).toBeGreaterThan(3 * ROW_PX.normal)
   // Each row holds its own too: one that sank would pull up those below, and the scroll with them.
-  type Drawn = { type: string; props: Record<string, unknown>; children: (Drawn | string)[] }
-  const boxes = (e: Drawn | undefined) => (e?.children ?? []).filter((c): c is Drawn => typeof c !== 'string' && c.type === 'Box' && c.props.position !== 'absolute')
-  const lots = boxes((await ui.find({ key: 'stage' })) as Drawn | undefined)
-  const rows = lots.flatMap(boxes)
-  expect(rows.length).toBeGreaterThan(3)
-  expect(Math.round(rows.reduce((sum, e) => sum + Number(e.props.minHeight) * LINE_PX, 0))).toBe(await heightOf('stage'))
+  const { drawn, said } = await heights(ui)
+  expect(drawn).toBe(said)
 
   const typed = ui.input({ key: 'search', text: 'sec', kind: 'change' })
   await clock.advance(300)

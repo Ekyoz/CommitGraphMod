@@ -1,4 +1,4 @@
-// Ages, dates, and lines cut to the room there is.
+// Ages, dates, numbers, and names cut short.
 import type { Strings } from './strings'
 
 const two = (n: number) => String(n).padStart(2, '0')
@@ -34,32 +34,5 @@ export function cut(text: string, max: number): string {
   return `${chars.slice(0, max - 1 - tail).join('')}…${tail > 0 ? chars.slice(-tail).join('') : ''}`
 }
 
-/** Starts a line of its own: an item, a quote, indented code, a `Key: value` trailer. */
-const OWN_LINE = /^(\s|[-*+>#|]|\d+[.)]\s|[A-Z][\w-]*: )/
-
-/** Joins the lines an author broke at 72 columns, so that they break where the pane ends. */
-function reflow(text: string): string[] {
-  const out: string[] = []
-  for (const line of text.split('\n')) {
-    const last = out[out.length - 1]
-    if (last && line && !OWN_LINE.test(line)) out[out.length - 1] = `${last.trimEnd()} ${line}`
-    else if (line || last) out.push(line)
-  }
-  return out
-}
-
-/** Lines of at most `width` characters, broken at spaces: each takes a row of a known height. */
-export function wrapLines(text: string, width: number, max: number): string[] {
-  const lines: string[] = []
-  for (const paragraph of reflow(text)) {
-    let line = ''
-    for (const word of paragraph.trimEnd().split(' ')) {
-      if (line && line.length + 1 + word.length > width) {
-        lines.push(line)
-        line = word
-      } else line = line ? `${line} ${word}` : word
-    }
-    lines.push(line)
-  }
-  return lines.length > max ? [...lines.slice(0, max - 1), '…'] : lines
-}
+/** With a mark between the thousands. */
+export const digits = (n: number, mark: string): string => String(n).replace(/\B(?=(\d{3})+$)/g, mark)

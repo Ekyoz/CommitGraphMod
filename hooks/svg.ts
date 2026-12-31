@@ -5,8 +5,8 @@ import { type Layout } from './layout'
 export const SUBROW = 22
 const PAD = 8
 /**
- * Rows that come and go together as the pane scrolls, with one picture of the graph for each lot. The
- * app takes no picture taller than 4096 px: this many rows, one of them open, stay well under.
+ * Rows that come and go together as the pane scrolls, with a picture of the graph for each lot, or a
+ * few of them one under the other where an open row makes it too tall for one.
  */
 export const LOT = 20
 
@@ -98,61 +98,67 @@ export function lotsNear(tops: readonly number[], near: { from: number; to: numb
   return lots
 }
 
-export type Tile = { source: string; width: number; top: number; height: number }
+/** The app takes no picture taller than 4096 px. */
+const TALLEST = 4_000
 
-/** The graph as pictures, one for each lot: whatever row is open, the lines run on through all of them. */
+export type Tile = { lot: number; source: string; width: number; top: number; height: number }
+
+/** The graph as pictures, lot by lot: whatever row is open, the lines run on through all of them. */
 export function graphTiles(layout: Layout, g: Geometry, nodes: readonly Node[], lots: readonly number[]): Tile[] {
   const ROW = g.row
   const pieces = piecesOf(layout, g)
   const tiles: Tile[] = []
   for (const lot of lots) {
-    const top = g.tops[lot * LOT] ?? 0
-    const h = (g.tops[Math.min(g.tops.length - 1, (lot + 1) * LOT)] ?? 0) - top
+    const end = g.tops[Math.min(g.tops.length - 1, (lot + 1) * LOT)] ?? 0
     const width = lanesWidth(Math.max(1, ...layout.widths.slice(lot * LOT, (lot + 1) * LOT)), g.step)
-    const isIn = (y1: number, y2: number) => y2 >= top - ROW && y1 <= top + h + ROW
-    const lines = new Map<string, { color: string; isHead: boolean; isDashed: boolean; d: string }>()
-    for (const p of pieces) {
-      if (!isIn(p.from, p.to)) continue
-      const color = colorOf(g.colors, p.color)
-      const key = `${color}${p.color === 0}${p.isDashed}`
-      const line = lines.get(key) ?? { color, isHead: p.color === 0, isDashed: p.isDashed, d: '' }
-      line.d += p.d
-      lines.set(key, line)
+    for (let top = g.tops[lot * LOT] ?? 0; top < end; top += TALLEST) {
+      const h = Math.min(TALLEST, end - top)
+      const isIn = (y1: number, y2: number) => y2 >= top - ROW && y1 <= top + h + ROW
+      const lines = new Map<string, { color: string; isHead: boolean; isDashed: boolean; d: string }>()
+      for (const p of pieces) {
+        if (!isIn(p.from, p.to)) continue
+        const color = colorOf(g.colors, p.color)
+        const key = `${color}${p.color === 0}${p.isDashed}`
+        const line = lines.get(key) ?? { color, isHead: p.color === 0, isDashed: p.isDashed, d: '' }
+        line.d += p.d
+        lines.set(key, line)
+      }
+      const holes: string[] = []
+      const dots: string[] = []
+      nodes.forEach((node, row) => {
+        const y = (g.tops[row] ?? 0) + ROW / 2
+        if (!isIn(y, y)) return
+        const at = `cx="${n1(laneX(layout.lanes[row] ?? 0, g.step))}" cy="${n1(y)}"`
+        const color = colorOf(g.colors, layout.colors[row] ?? 0)
+        const r = node.kind === 'merge' ? 3 : 4
+        // A dot sits on its line; a ring is hollow, so the line stops at it.
+        if (node.kind !== 'commit') holes.push(`<circle ${at} r="${node.kind === 'head' ? 6.5 : r}"/>`)
+        if (node.isFresh) dots.push(`<circle class="n" ${at} r="5" stroke="${color}"/>`)
+        if (node.kind === 'worktree') dots.push(`<circle ${at} r="4" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-width="1.5" stroke-dasharray="2 1.6"/>`)
+        else if (node.kind === 'merge') dots.push(`<circle ${at} r="3" fill="none" stroke="${color}" stroke-width="2"/>`)
+        else dots.push(`<circle ${at} r="4" fill="${color}"/>`)
+        if (node.kind === 'head') dots.push(`<circle ${at} r="6.5" fill="none" stroke="${color}" stroke-width="1.5"/>`)
+      })
+      const paths = [...lines.values()]
+        // HEAD's own line is drawn last, over what crosses it.
+        .sort((a, b) => Number(a.isHead) - Number(b.isHead))
+        .map(l => `<path d="${l.d}" stroke="${l.isDashed ? 'currentColor' : l.color}"${l.isDashed ? ' stroke-dasharray="2.5 3" stroke-opacity=".6"' : ''}/>`)
+        .join('')
+      const hasFresh = dots.some(d => d.includes('class="n"'))
+      const style = hasFresh
+        ? '<style>.n{fill:none;stroke-width:2;opacity:0;transform-box:fill-box;transform-origin:center}@media (prefers-reduced-motion:no-preference){.n{animation:n 1.4s ease-out 4}}@keyframes n{0%{opacity:.9;transform:scale(.8)}100%{opacity:0;transform:scale(2.6)}}</style>'
+        : ''
+      tiles.push({
+        lot,
+        width,
+        top,
+        height: h,
+        source:
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${h}" viewBox="0 ${top} ${width} ${h}">${style}` +
+          `<mask id="m" maskUnits="userSpaceOnUse" x="0" y="${top}" width="${width}" height="${h}"><path fill="#fff" d="M0 ${top}h${width}v${h}h-${width}z"/>${holes.join('')}</mask>` +
+          `<g fill="none" stroke-width="2" stroke-linecap="butt" mask="url(#m)">${paths}</g>${dots.join('')}</svg>`,
+      })
     }
-    const holes: string[] = []
-    const dots: string[] = []
-    nodes.forEach((node, row) => {
-      const y = (g.tops[row] ?? 0) + ROW / 2
-      if (!isIn(y, y)) return
-      const at = `cx="${n1(laneX(layout.lanes[row] ?? 0, g.step))}" cy="${n1(y)}"`
-      const color = colorOf(g.colors, layout.colors[row] ?? 0)
-      const r = node.kind === 'merge' ? 3 : 4
-      // A dot sits on its line; a ring is hollow, so the line stops at it.
-      if (node.kind !== 'commit') holes.push(`<circle ${at} r="${node.kind === 'head' ? 6.5 : r}"/>`)
-      if (node.isFresh) dots.push(`<circle class="n" ${at} r="5" stroke="${color}"/>`)
-      if (node.kind === 'worktree') dots.push(`<circle ${at} r="4" fill="none" stroke="currentColor" stroke-opacity=".6" stroke-width="1.5" stroke-dasharray="2 1.6"/>`)
-      else if (node.kind === 'merge') dots.push(`<circle ${at} r="3" fill="none" stroke="${color}" stroke-width="2"/>`)
-      else dots.push(`<circle ${at} r="4" fill="${color}"/>`)
-      if (node.kind === 'head') dots.push(`<circle ${at} r="6.5" fill="none" stroke="${color}" stroke-width="1.5"/>`)
-    })
-    const paths = [...lines.values()]
-      // HEAD's own line is drawn last, over what crosses it.
-      .sort((a, b) => Number(a.isHead) - Number(b.isHead))
-      .map(l => `<path d="${l.d}" stroke="${l.isDashed ? 'currentColor' : l.color}"${l.isDashed ? ' stroke-dasharray="2.5 3" stroke-opacity=".6"' : ''}/>`)
-      .join('')
-    const hasFresh = dots.some(d => d.includes('class="n"'))
-    const style = hasFresh
-      ? '<style>.n{fill:none;stroke-width:2;opacity:0;transform-box:fill-box;transform-origin:center}@media (prefers-reduced-motion:no-preference){.n{animation:n 1.4s ease-out 4}}@keyframes n{0%{opacity:.9;transform:scale(.8)}100%{opacity:0;transform:scale(2.6)}}</style>'
-      : ''
-    tiles.push({
-      width,
-      top,
-      height: h,
-      source:
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${h}" viewBox="0 ${top} ${width} ${h}">${style}` +
-        `<mask id="m" maskUnits="userSpaceOnUse" x="0" y="${top}" width="${width}" height="${h}"><path fill="#fff" d="M0 ${top}h${width}v${h}h-${width}z"/>${holes.join('')}</mask>` +
-        `<g fill="none" stroke-width="2" stroke-linecap="butt" mask="url(#m)">${paths}</g>${dots.join('')}</svg>`,
-    })
   }
   return tiles
 }
@@ -164,6 +170,9 @@ export const BLANK = '<svg xmlns="http://www.w3.org/2000/svg"/>'
 export const plate = (color: string, isStrong: boolean): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"><rect width="100%" height="100%" rx="5" fill="${color}" fill-opacity="${isStrong ? '.36' : '.16'}"/></svg>`
 
+/** The plate of a changed file, as code hosts draw it: what is on it says how. */
+const FILE = 'M4.4 2.4h7.2a2 2 0 0 1 2 2v7.2a2 2 0 0 1-2 2H4.4a2 2 0 0 1-2-2V4.4a2 2 0 0 1 2-2'
+
 const ICONS = {
   branch: 'M5 4.6v6.8M5 4.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2M5 14.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2M11.5 6.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2M11.5 6.6c0 2.6-6.5 1.6-6.5 4.8',
   cloud: 'M4.6 12.5a3.1 3.1 0 0 1-.3-6.2 4 4 0 0 1 7.6 1 2.6 2.6 0 0 1-.4 5.2z',
@@ -171,6 +180,7 @@ const ICONS = {
   sliders: 'M2 5h6M11.6 5H14M2 11h2.4M8 11h6M9.8 3.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6M6.2 9.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6',
   chevron: 'M4.5 6.5 8 10l3.5-3.5',
   chevronUp: 'M4.5 9.5 8 6l3.5 3.5',
+  chevronRight: 'M6.5 4.5 10 8l-3.5 3.5',
   check: 'M3.5 8.5 6.6 11.5 12.5 5',
   refresh: 'M13 8a5 5 0 1 1-1.5-3.6M13.2 2.2v2.9h-2.9',
   close: 'M4 4l8 8M12 4l-8 8',
@@ -186,6 +196,11 @@ const ICONS = {
   pencil: 'M10.6 3.2l2.2 2.2-7.4 7.4-2.8.6.6-2.8zM9.2 4.6l2.2 2.2',
   undo: 'M5.8 3 2.6 6.2l3.2 3.2M2.8 6.2h6.6a3.6 3.6 0 0 1 0 7.2H6.2',
   trash: 'M3 4.4h10M6.2 4.2V2.8h3.6v1.4M4.4 4.6l.6 8.2h6l.6-8.2M6.8 7v3.4M9.2 7v3.4',
+  added: `${FILE}M8 5.4v5.2M5.4 8h5.2`,
+  removed: `${FILE}M5.4 8h5.2`,
+  changed: `${FILE}M8 7.4a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2`,
+  moved: `${FILE}M5.2 8h5.4M8.6 6l2 2-2 2`,
+  conflict: `${FILE}M8 5v3.6M8 10.9h.01`,
 } as const
 export type IconName = keyof typeof ICONS
 

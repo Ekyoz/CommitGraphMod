@@ -99,6 +99,9 @@ export function chip(kit: Kit, key: string, text: string, color: string, options
   )
 }
 
+/** What one column of the pane measures, in pixels. */
+export const COLUMN_PX = 8.3
+
 /** The app's line of text in a pane, which a Box counts its height in. */
 export const LINE_PX = 20
 

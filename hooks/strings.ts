@@ -1,6 +1,7 @@
 // Every word the pane says, in each language it speaks.
 import type { DiffNote, GraphSettings, Loss } from '../types'
 import type { ChoiceKey, SECTIONS } from './settings'
+import { digits } from './words'
 
 export type Strings = {
   months: readonly string[]
@@ -85,9 +86,22 @@ export type Strings = {
   conflicts: (n: number) => string
   files: (n: number) => string
   moreFiles: (n: number) => string
+  allFiles: (n: number) => string
+  showMoreFiles: string
+  fewerFiles: string
+  filesIn: (folder: string) => string
+  wasNamed: (path: string) => string
+  /** How many lines came or went, with a mark between the thousands. */
+  lines: (n: number) => string
   noFiles: string
   readingFiles: string
   committedBy: (name: string) => string
+  wholeMessage: string
+  /** Where even all that can be shown is not the whole. */
+  moreMessage: string
+  moreLines: (n: number) => string
+  moreRefs: (n: number) => string
+  lessMessage: string
   noSubject: string
   noCommits: string
   copyHash: string
@@ -124,8 +138,10 @@ export type Strings = {
   options: { [K in ChoiceKey]: Record<GraphSettings[K], string> }
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-const pluriel = (n: number, un: string, plusieurs: string) => `${n} ${n > 1 ? plusieurs : un}`
+const lines = (n: number) => digits(n, ',')
+const lignes = (n: number) => digits(n, '\u202f')
+const plural = (n: number, one: string, many: string) => `${lines(n)} ${n === 1 ? one : many}`
+const pluriel = (n: number, un: string, plusieurs: string) => `${lignes(n)} ${n > 1 ? plusieurs : un}`
 
 const named = (losses: Loss[]) => losses.map(l => `${l.name} (${l.commits})`).join(', ')
 
@@ -215,9 +231,20 @@ const en: Strings = {
   conflicts: n => plural(n, 'conflict', 'conflicts'),
   files: n => plural(n, 'file', 'files'),
   moreFiles: n => `and ${plural(n, 'more file', 'more files')}`,
+  allFiles: n => `Show all ${plural(n, 'file', 'files')}`,
+  showMoreFiles: 'Show more files',
+  fewerFiles: 'Shorten the list',
+  filesIn: folder => `Files in ${folder}`,
+  wasNamed: path => `was ${path}`,
+  lines,
   noFiles: 'No file changed',
   readingFiles: 'Reading files…',
-  committedBy: name => `, committed by ${name}`,
+  committedBy: name => `Committed by ${name}`,
+  wholeMessage: 'Show the whole message',
+  moreMessage: 'Show more of the message',
+  moreLines: n => `and ${plural(n, 'more line', 'more lines')}`,
+  moreRefs: n => `and ${plural(n, 'more branch or tag', 'more branches and tags')}`,
+  lessMessage: 'Shorten the message',
   noSubject: '(no message)',
   noCommits: 'No commits yet.',
   copyHash: 'Copy hash',
@@ -377,9 +404,20 @@ const fr: Strings = {
   conflicts: n => `${n} en conflit`,
   files: n => pluriel(n, 'fichier', 'fichiers'),
   moreFiles: n => `et ${pluriel(n, 'autre fichier', 'autres fichiers')}`,
+  allFiles: n => `Voir les ${pluriel(n, 'fichier', 'fichiers')}`,
+  showMoreFiles: 'Voir plus de fichiers',
+  fewerFiles: 'Réduire la liste',
+  filesIn: folder => `Fichiers de ${folder}`,
+  wasNamed: path => `avant : ${path}`,
+  lines: lignes,
   noFiles: 'Aucun fichier modifié',
   readingFiles: 'Lecture des fichiers…',
-  committedBy: name => `, committé par ${name}`,
+  committedBy: name => `Committé par ${name}`,
+  wholeMessage: 'Voir tout le message',
+  moreMessage: 'Voir la suite du message',
+  moreLines: n => `et ${pluriel(n, 'autre ligne', 'autres lignes')}`,
+  moreRefs: n => `et ${pluriel(n, 'autre branche ou tag', 'autres branches et tags')}`,
+  lessMessage: 'Réduire le message',
   noSubject: '(sans message)',
   noCommits: 'Aucun commit pour l’instant.',
   copyHash: 'Copier le hash',

@@ -3,6 +3,7 @@ import type { Elements, EngineInterface, Register } from 'claude-code'
 
 import type { Commit, FileChange, Screen, GraphSettings, Snapshot } from '../types'
 import { branchActsOf, GONE } from './branch-acts'
+import { FOLDED } from './commit'
 import { baseName, detailOf, diffOf, fetchAll, type Pulse, pulseOf, rootOf, searchCommits, sizeOf, snapshotOf, worktreeOf } from './git'
 import { WORKTREE } from './layout'
 import { type Kit, LINE_PX } from './parts'
@@ -10,7 +11,7 @@ import { reveal } from './reveal'
 import { branchTop, MENU_PX, settingsScreen } from './screens'
 import { DEFAULTS, ROW_PX, settingsOf } from './settings'
 import { type Strings, stringsOf } from './strings'
-import { type Acts, diffPane, draw, glance, rowKey, type Surface } from './view'
+import { type Acts, diffPane, draw, type Fold, glance, openHeight, rowKey, type Surface } from './view'
 
 const PANE = 'commit-graph'
 const DIFF_PANE = 'commit-graph-diff'
@@ -33,6 +34,9 @@ const LESSER = [
   { reach: 0.5, thrift: 0 },
   { reach: 0.5, thrift: 1 },
   { reach: 0.25, thrift: 2 },
+  { reach: 0, thrift: 2 },
+  // On a screen taller than most, a blank edge rather than nothing at all.
+  { reach: -0.15, thrift: 2 },
 ]
 /** Older commits are read when fewer pixels than this are left under the screen, so that a quick scroll does not meet the end. */
 const AHEAD_PX = 3_000
@@ -44,6 +48,7 @@ const watch = atom(
 )
 const selected = atom({ plugin: 'commit-graph', key: 'selected' } as const, null)
 const detail = atom({ plugin: 'commit-graph', key: 'detail' } as const, null, { shape: 'detail-1' })
+const folds = atom({ plugin: 'commit-graph', key: 'folds' } as const, FOLDED, { shape: 'folds-1' })
 const found = atom({ plugin: 'commit-graph', key: 'found' } as const, null, { shape: 'found-1' })
 const diff = atom({ plugin: 'commit-graph', key: 'diff' } as const, null, { shape: 'diff-2' })
 const screen = atom({ plugin: 'commit-graph', key: 'screen' } as const, 'graph')
@@ -180,7 +185,7 @@ async function wantsOlder($: EngineInterface): Promise<boolean> {
   if ((await read($, screen)) !== 'graph' || (await read($, found))) return false
   const { rowHeight } = await read($, settings)
   const screenEnd = (scrolled.offset + scrolled.bodyRows) * LINE_PX
-  if (scrolled.bodyRows === 0 || s.commits.length * ROW_PX[rowHeight] - screenEnd > AHEAD_PX) return false
+  if (scrolled.bodyRows === 0 || s.commits.length * ROW_PX[rowHeight] + openHeight() - screenEnd > AHEAD_PX) return false
   await update($, watch, w => ({ ...w, page: page + 1 }))
   return true
 }
@@ -253,11 +258,17 @@ async function loadDetail($: EngineInterface, s: Snapshot, hash: string): Promis
   }
 }
 
-async function select($: EngineInterface, hash: string): Promise<void> {
+/** What closes above the screen pulls up what is on it. Where that takes what was pressed out of sight, the pane follows. */
+async function follow($: EngineInterface, hash: string | null, top: number | undefined): Promise<void> {
+  if (hash && top !== undefined && top < scrolled.offset * LINE_PX) await bringUp($, rowKey(hash))
+}
+
+async function select($: EngineInterface, hash: string, top?: number): Promise<void> {
   const isOpen = (await read($, selected)) === hash
+  await update($, folds, () => FOLDED)
   await update($, selected, () => (isOpen ? null : hash))
   const s = await read($, snapshot)
-  if (!isOpen && s) await loadDetail($, s, hash)
+  await Promise.all([!isOpen && s ? loadDetail($, s, hash) : null, follow($, hash, top)])
 }
 
 async function search($: EngineInterface, text: string): Promise<void> {
@@ -360,6 +371,15 @@ async function goToHead($: EngineInterface): Promise<void> {
   await bringUp($, rowKey(oid))
 }
 
+async function fold($: EngineInterface, part: Fold, top?: number): Promise<void> {
+  await update($, folds, f => {
+    if (typeof part === 'string') return { ...f, [part]: !f[part] }
+    const { folder } = part
+    return { ...f, closed: f.closed.includes(folder) ? f.closed.filter(path => path !== folder) : [...f.closed, folder] }
+  })
+  await follow($, await read($, selected), top)
+}
+
 async function openDiff($: EngineInterface, commit: Commit | null, file: FileChange): Promise<void> {
   const s = await read($, snapshot)
   if (!s) return
@@ -400,7 +420,7 @@ async function copyText($: EngineInterface, t: Strings, text: string, name: stri
 
 function actsOf($: EngineInterface, t: Strings): Acts {
   return {
-    select: hash => select($, hash),
+    select: (hash, top) => select($, hash, top),
     filter: async value => {
       await startOver($)
       await update($, watch, w => ({ ...w, filter: value }))
@@ -411,6 +431,7 @@ function actsOf($: EngineInterface, t: Strings): Acts {
     narrow: query => void update($, branchQuery, () => query),
     refresh: () => fetchRepo($, true),
     openDiff: (commit, file) => openDiff($, commit, file),
+    fold: (part, top) => fold($, part, top),
     copy: (commit, surface) => copyText($, t, commit.hash, commit.hash.slice(0, 7), surface),
     copyText: (text, surface) => copyText($, t, text, text, surface),
     branch: branchActsOf($, {
@@ -509,6 +530,7 @@ export const register: Register = on => {
       deleted: await read($, deleted),
       selected: await read($, selected),
       detail: await read($, detail),
+      folds: await read($, folds),
       found: await read($, found),
       isFetching: await read($, isFetching),
       columns: e.props.bodyColumns,
