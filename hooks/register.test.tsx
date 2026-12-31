@@ -1,8 +1,10 @@
 import { type Engine, expect, mock, type Mounted, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { MOST } from './git'
+import type { Snapshot } from '../types'
+import { MOST, parseRefs } from './git'
 import { LINE_PX } from './parts'
+import { branchTop } from './screens'
 import { ROW_PX } from './settings'
 import { rowKey } from './view'
 
@@ -17,7 +19,7 @@ const PANE = {
 const hashOf = (n: number) => String(n).repeat(40)
 const HEAD = hashOf(3)
 
-type Repo = { root: string | null; cwd: string; branches: string[]; deleted: string[]; platform: 'macos' | 'windows'; copied: string[]; status: string; log: string[]; asked: string[]; toasts: string[]; opened: string[]; stored: Map<string, unknown>; isBroken: boolean }
+type Repo = { root: string | null; cwd: string; branches: string[]; deleted: string[]; upstreams: Record<string, string>; worktrees: Record<string, string>; oids: Record<string, string>; lost: Record<string, number>; floating: number; onRemote: string | null; refusal: string; stuck: string; onChange: () => Promise<unknown>; state: 'busy' | 'waiting' | 'idle'; platform: 'macos' | 'windows'; copied: string[]; status: string; log: string[]; asked: string[]; toasts: string[]; opened: string[]; stored: Map<string, unknown>; isBroken: boolean }
 
 /** The engine and git, as this mod sees them: a repo of three commits on `main`. */
 function repo(on: On, given: Partial<Repo> = {}) {
@@ -27,6 +29,16 @@ function repo(on: On, given: Partial<Repo> = {}) {
     cwd: '/code/app',
     branches: ['main'],
     deleted: [],
+    upstreams: {},
+    worktrees: {},
+    oids: {},
+    lost: {},
+    floating: 0,
+    onRemote: HEAD,
+    refusal: '',
+    stuck: '',
+    onChange: async () => undefined,
+    state: 'idle',
     platform: 'macos',
     copied: [],
     status: `# branch.oid ${HEAD}\0# branch.head main\0`,
@@ -42,7 +54,7 @@ function repo(on: On, given: Partial<Repo> = {}) {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.run', () => ({ text: '' }))
   on('session.cwd', () => ({ value: r.cwd }))
-  on('session.info', () => ({ value: { platform: r.platform } as never }))
+  on('session.info', () => ({ value: { platform: r.platform, state: { status: r.state } } as never }))
   on('ui.copy', (_, e) => {
     r.copied.push(e.text)
     return { value: { isCopied: true } }
@@ -67,7 +79,7 @@ function repo(on: On, given: Partial<Repo> = {}) {
     r.toasts.push(e.text)
     return { value: undefined }
   })
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     if (e.argv[0] === 'open') {
       r.asked.push(e.argv.join(' '))
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -75,17 +87,48 @@ function repo(on: On, given: Partial<Repo> = {}) {
     const args = e.argv.slice(4)
     r.asked.push(args.join(' '))
     const out = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: exitCode ? 'fatal: broken' : '', isStdoutTruncated: false, isStderrTruncated: false } })
+    const fullOf = (b: string) => `refs/${b.includes('origin/') ? 'remotes' : 'heads'}/${b}`
     const root = e.init?.cwd === '/code/other' ? '/code/other' : e.init?.cwd === '/notes' ? null : r.root
+    if (args[0] === 'rev-parse' && args[1] === '--verify') {
+      const name = r.branches.find(b => fullOf(b) === args[3])
+      return name ? out(`${r.oids[name] ?? HEAD}\n`) : out('', 1)
+    }
     if (args[0] === 'rev-parse') return !root ? out('', 128) : args[1] === '--show-toplevel' ? out(`${root}\n`) : out(`${root}/.git\n`)
     if (args[0] === 'fetch') {
       // As git does: a branch gone from the remote stays here until pruned.
       if (args.includes('--prune')) r.branches = r.branches.filter(b => !r.deleted.includes(b))
       return out('')
     }
-    if (args[0] === 'remote') return out('git@github.com:me/app.git\n')
+    if (args[0] === 'remote') return out(args[1] === 'get-url' ? 'git@github.com:me/app.git\n' : 'origin\n')
+    if (args[0] === 'rev-list') {
+      if (args[2] === 'HEAD') return out(`${r.floating}\n`)
+      const name = r.branches.find(b => fullOf(b) === args[2]) ?? ''
+      // Its copy on the remote holds them too, where it is not left out.
+      const isHeld = r.branches.includes(`origin/${name}`) && !args.includes(`--exclude=origin/${name}`)
+      return out(`${isHeld ? 0 : (r.lost[name] ?? 0)}\n`)
+    }
+    if (args[0] === 'ls-remote') return r.onRemote === null ? out('', 128) : out(r.onRemote && `${r.onRemote}\t${args[3]}\n`)
+    if (args[0] === 'check-ref-format') return / |^-/.test(args[2] ?? '') ? out('', 128) : out(`${args[2]}\n`)
+    if (['branch', 'switch', 'push'].includes(args[0] ?? '')) {
+      if (r.refusal) return { value: { exitCode: 1, stdout: '', stderr: r.refusal, isStdoutTruncated: false, isStderrTruncated: false } }
+      await r.onChange()
+      if (args[2] === r.stuck) return { value: { exitCode: 1, stdout: '', stderr: `error: cannot delete branch '${r.stuck}'\n`, isStdoutTruncated: false, isStderrTruncated: false } }
+      if (args[1] === '-D') r.branches = r.branches.filter(b => b !== args[2])
+      if (args[1] === '-m') r.branches = r.branches.map(b => (b === args[2] ? (args[3] ?? b) : b))
+      if (args[1] === '--track' || args[1] === '--no-track') r.branches.push(args[2] ?? '')
+      if (args[0] === 'push') {
+        const [oid = '', to = ''] = (args[4] ?? '').split(':')
+        const name = to.replace('refs/heads/', 'origin/')
+        r.branches = oid ? [...r.branches, name] : r.branches.filter(b => b !== name)
+      }
+      return out('')
+    }
     if (args[0] === 'status') return out(r.status, r.isBroken ? 128 : 0)
     if (args.some(a => a.startsWith('--author='))) return out('')
-    if (args[0] === 'for-each-ref') return out(r.branches.map(b => `${HEAD}\x1f\x1frefs/${b.includes('origin/') ? 'remotes' : 'heads'}/${b}\x1f\n`).join(''))
+    if (args[0] === 'for-each-ref') {
+      const origin = r.branches.includes('origin/main') ? [`${HEAD}\x1f\x1frefs/remotes/origin/HEAD\x1frefs/remotes/origin/main\x1f\x1f\n`] : []
+      return out([...origin, ...r.branches.map(b => `${[r.oids[b] ?? HEAD, '', fullOf(b), '', r.upstreams[b] ?? '', r.worktrees[b] ?? '', r.upstreams[b] ? 'origin' : '', (r.upstreams[b] ?? '').replace('refs/remotes/origin/', 'refs/heads/')].join('\x1f')}\n`)].join(''))
+    }
     if (args[0] === 'log') {
       if (r.isBroken) return out('', 128)
       const numberOf = (name: string, none: number) => Number(args.find(a => a.startsWith(name))?.slice(name.length) ?? none)
@@ -640,4 +683,295 @@ test('minimized, and in a terminal, it draws a short form', async ($, on) => {
   const terminal = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(await terminal.find({ type: 'Text', text: /desktop app/ })).toBeDefined()
   await terminal.unmount()
+})
+
+/** The branch list, open on a repo with these branches. */
+async function branchPane($: Engine, on: On, given: Partial<Repo>) {
+  const { r, clock } = repo(on, given)
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'branches' })
+  const acts = async () =>
+    (await ui.findAll({ type: 'Button' })).map(b => String(b.props.key)).filter(key => key.startsWith('act:')).map(key => key.slice(4))
+  /** Answers a question once it could be read. */
+  const answer = async (key: string) => {
+    await clock.advance(500)
+    await ui.press({ key: `act:${key}` })
+  }
+  /** The commands that changed the repo. */
+  const changes = () => r.asked.filter(a => /^(branch|switch|push)\b/.test(a))
+  const says = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  return { r, clock, ui, acts, answer, changes, says }
+}
+
+test('the actions of a branch unfold under it, one branch at a time', async ($, on) => {
+  const { r, ui, acts, clock } = await branchPane($, on, { branches: ['main', 'feat/x', 'feat/y'] })
+  expect(await acts()).toEqual([])
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  expect(await acts()).toEqual(['switch', 'create', 'rename', 'copy', 'delete'])
+  await ui.press({ key: 'act:copy' })
+  expect(r.copied).toEqual(['feat/x'])
+  await ui.press({ key: 'menu:refs/heads/feat/y' })
+  expect((await acts()).length).toBe(5)
+  // Deleted from a terminal meanwhile: what was open on it goes too.
+  r.branches = ['main', 'feat/x']
+  await clock.advance(2_000)
+  expect(await acts()).toEqual([])
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  expect(await acts()).toEqual([])
+  await ui.unmount()
+})
+
+test('a branch goes after one yes, and its hash is told', async ($, on) => {
+  const { ui, acts, answer, changes, says } = await branchPane($, on, { branches: ['main', 'feat/x'], oids: { 'feat/x': hashOf(2) } })
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  await ui.press({ key: 'act:delete' })
+  expect(await acts()).toEqual(['yes', 'cancel'])
+  expect(changes()).toEqual([])
+  await answer('yes')
+  expect(changes()).toEqual(['branch -D feat/x'])
+  expect(await ui.find({ key: 'branch:refs/heads/feat/x' })).toBeUndefined()
+  // It can be made again, for as long as that is not waved away.
+  expect(await says(new RegExp(hashOf(2).slice(0, 7)))).toBe(true)
+  expect(await acts()).toEqual(['restore', 'forget'])
+  await ui.press({ key: 'act:restore' })
+  expect(changes().at(-1)).toBe(`branch --no-track feat/x ${hashOf(2)}`)
+  expect(await ui.find({ key: 'branch:refs/heads/feat/x' })).toBeDefined()
+  expect(await acts()).toEqual([])
+  await ui.unmount()
+})
+
+test('commits that nothing else holds take a second yes, and a double click is none', async ($, on) => {
+  const { ui, acts, answer, changes, says } = await branchPane($, on, { branches: ['main', 'feat/x'], lost: { 'feat/x': 2 } })
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  await ui.press({ key: 'act:delete' })
+  await ui.press({ key: 'act:yes' })
+  expect(await says(/^Delete feat/)).toBe(true)
+  await answer('yes')
+  expect(await says(/2 commits/)).toBe(true)
+  await ui.press({ key: 'act:anyway' })
+  expect(changes()).toEqual([])
+  expect(await acts()).toEqual(['anyway', 'cancel'])
+  await ui.press({ key: 'act:cancel' })
+  expect((await acts()).length).toBe(5)
+  await ui.press({ key: 'act:delete' })
+  await answer('yes')
+  await answer('anyway')
+  expect(changes()).toEqual(['branch -D feat/x'])
+  await ui.unmount()
+})
+
+test('a branch that moved since the question stays', async ($, on) => {
+  const { r, ui, clock, answer, changes, says } = await branchPane($, on, { branches: ['main', 'feat/x', 'origin/feat/z'] })
+  for (const full of ['refs/heads/feat/x', 'refs/remotes/origin/feat/z']) {
+    r.oids = {}
+    await clock.advance(2_000)
+    await ui.press({ key: `menu:${full}` })
+    await ui.press({ key: 'act:delete' })
+    r.oids = { 'feat/x': hashOf(1), 'origin/feat/z': hashOf(1) }
+    await answer('yes')
+    expect(changes()).toEqual([])
+    expect(await says(/moved meanwhile/)).toBe(true)
+  }
+  await ui.unmount()
+})
+
+test('the branch in use, here or in another worktree, is neither deleted nor switched to', async ($, on) => {
+  const { ui, acts, says } = await branchPane($, on, { branches: ['main', 'side'], worktrees: { main: '/code/app', side: '/code/side' } })
+  await ui.press({ key: 'menu:refs/heads/main' })
+  expect(await acts()).toEqual(['create', 'rename', 'copy'])
+  await ui.press({ key: 'menu:refs/heads/side' })
+  expect(await acts()).toEqual(['create', 'rename', 'copy'])
+  expect(await says(/\/code\/side/)).toBe(true)
+  await ui.unmount()
+})
+
+test('a switch waits until Claude is done, and git says why it refuses', async ($, on) => {
+  const { r, ui, changes, says } = await branchPane($, on, { branches: ['main', 'feat/x'], state: 'busy' })
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  await ui.press({ key: 'act:switch' })
+  r.state = 'waiting'
+  await ui.press({ key: 'act:switch' })
+  expect(changes()).toEqual([])
+  expect(await says(/Claude is working/)).toBe(true)
+  r.state = 'idle'
+  r.refusal = 'error: Your local changes to the following files would be overwritten by checkout:\n\ta.ts\nAborting\n'
+  await ui.press({ key: 'act:switch' })
+  expect(await says(/overwritten by checkout: a\.ts/)).toBe(true)
+  r.refusal = ''
+  await ui.press({ key: 'act:switch' })
+  expect(changes().at(-1)).toBe('switch --no-guess feat/x')
+  await ui.unmount()
+})
+
+test('a new name that git refuses, or that is taken, stays in the field', async ($, on) => {
+  const { ui, acts, changes, says } = await branchPane($, on, { branches: ['main', 'feat/x'] })
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  await ui.press({ key: 'act:create' })
+  await ui.input({ key: 'act:name', text: 'two words', kind: 'submit' })
+  expect(await says(/does not accept/)).toBe(true)
+  expect((await ui.find({ key: 'act:name' }))?.props.value).toBe('two words')
+  await ui.input({ key: 'act:name', text: 'main', kind: 'submit' })
+  expect(await says(/already/)).toBe(true)
+  expect(changes()).toEqual([])
+  await ui.input({ key: 'act:name', text: ' feat/new ', kind: 'submit' })
+  expect(changes()).toEqual(['branch --no-track feat/new refs/heads/feat/x'])
+  // Its own actions come up: switching to it is one press away.
+  expect(await acts()).toContain('switch')
+  await ui.unmount()
+})
+
+test('a renamed branch stays the one shown', async ($, on) => {
+  const { r, ui, changes } = await branchPane($, on, { branches: ['main', 'feat/x'], upstreams: { 'feat/x': 'refs/remotes/origin/feat/x' } })
+  await ui.press({ key: 'branch:refs/heads/feat/x' })
+  await ui.press({ key: 'branches' })
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  await ui.press({ key: 'act:rename' })
+  expect((await ui.find({ key: 'act:name' }))?.props.value).toBe('feat/x')
+  await ui.input({ key: 'act:name', text: 'feat/y', kind: 'submit' })
+  expect(changes()).toEqual(['branch -m feat/x feat/y'])
+  expect(r.asked.findLast(a => a.startsWith('log'))).toContain('refs/heads/feat/y')
+  await ui.unmount()
+})
+
+test('a remote branch: brought here, or deleted for everyone', async ($, on) => {
+  const { r, ui, acts, answer, changes, says } = await branchPane($, on, { branches: ['main', 'x', 'origin/main', 'origin/feat/x', 'origin/feat/y'] })
+  await ui.press({ key: 'menu:refs/remotes/origin/main' })
+  expect(await acts()).toEqual(['create', 'copy']) // here already, and the one its remote starts on
+  await ui.press({ key: 'menu:refs/remotes/origin/feat/x' })
+  expect(await acts()).toEqual(['track', 'create', 'copy', 'delete'])
+  await ui.press({ key: 'act:track' })
+  expect(changes()).toEqual(['branch --track feat/x refs/remotes/origin/feat/x'])
+  await ui.press({ key: 'menu:refs/remotes/origin/feat/y' })
+  await ui.press({ key: 'act:delete' })
+  expect(await says(/everyone/)).toBe(true)
+  r.refusal = 'To github.com:me/app.git\n ! [rejected] (delete) -> feat/y (stale info)\nerror: failed to push\n'
+  await answer('yes')
+  expect(await says(/changed on the remote/)).toBe(true)
+  await ui.press({ key: 'act:delete' })
+  r.refusal = 'remote: error: GH006: Protected branch update failed for refs/heads/feat/y.\n ! [remote rejected] feat/y (protected)\n'
+  await answer('yes')
+  expect(await says(/Protected branch/)).toBe(true)
+  r.refusal = ''
+  await ui.press({ key: 'act:delete' })
+  await answer('yes')
+  // The person's own settings could make any push send tags along.
+  expect(changes().at(-1)).toBe(`push --no-follow-tags --force-with-lease=refs/heads/feat/y:${HEAD} origin :refs/heads/feat/y`)
+  expect(await ui.find({ key: 'branch:refs/remotes/origin/feat/y' })).toBeUndefined()
+  await ui.press({ key: 'act:restore' })
+  expect(changes().at(-1)).toBe(`push --no-follow-tags --force-with-lease=refs/heads/feat/y: origin ${HEAD}:refs/heads/feat/y`)
+  await ui.unmount()
+})
+
+test('the branches deleted on the remote go together, but for those in use', async ($, on) => {
+  const gone = (names: string[]) => Object.fromEntries(names.map(b => [b, `refs/remotes/origin/${b}`]))
+  const { r, ui, acts, answer, changes, says } = await branchPane($, on, {
+    branches: ['main', 'a', 'b', 'c', 'side', 'mine', 'origin/other'],
+    upstreams: gone(['main', 'a', 'b', 'c', 'side']),
+    worktrees: { main: '/code/app', side: '/code/side' },
+    lost: { b: 3 },
+    stuck: 'a',
+  })
+  await ui.press({ key: 'act:clean' })
+  expect(await says(/a, b, c/)).toBe(true)
+  await answer('yes')
+  expect(await says(/: b \(3\)/)).toBe(true)
+  expect(changes()).toEqual([])
+  await answer('anyway')
+  // One that git keeps does not hold back the others.
+  expect(changes()).toEqual(['branch -D a', 'branch -D b', 'branch -D c'])
+  expect(r.branches).toEqual(['main', 'a', 'side', 'mine', 'origin/other'])
+  expect(await says(/^a: cannot delete/)).toBe(true)
+  r.stuck = ''
+  await ui.press({ key: 'act:clean' })
+  await answer('yes')
+  expect(r.branches).toEqual(['main', 'side', 'mine', 'origin/other'])
+  expect(await acts()).toEqual(['restore', 'forget'])
+  await ui.press({ key: 'act:forget' })
+  expect(await acts()).toEqual([])
+  await ui.unmount()
+})
+
+test('a copy on the remote counts only once the remote says it is there', async ($, on) => {
+  const { r, ui, answer, acts, changes, says } = await branchPane($, on, {
+    branches: ['main', 'feat/x', 'origin/feat/x'],
+    upstreams: { 'feat/x': 'refs/remotes/origin/feat/x' },
+    lost: { 'feat/x': 2 },
+    onRemote: '',
+  })
+  const ask = async () => {
+    await ui.press({ key: 'act:delete' })
+    await answer('yes')
+  }
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  await ask() // deleted there, not refreshed here
+  expect(await says(/2 commits/)).toBe(true)
+  await ui.press({ key: 'act:cancel' })
+  r.onRemote = null
+  await ask()
+  expect(await says(/could not be reached/)).toBe(true)
+  expect(await acts()).toEqual(['anyway', 'cancel'])
+  await ui.press({ key: 'act:cancel' })
+  expect(changes()).toEqual([])
+  r.onRemote = HEAD
+  await ask()
+  expect(changes()).toEqual(['branch -D feat/x'])
+  await ui.unmount()
+})
+
+test('commits on no branch are not left behind by a switch', async ($, on) => {
+  const { r, ui, changes, says } = await branchPane($, on, { branches: ['main'], status: `# branch.oid ${hashOf(2)}\0# branch.head (detached)\0`, floating: 1 })
+  await ui.press({ key: 'menu:refs/heads/main' })
+  await ui.press({ key: 'act:switch' })
+  expect(changes()).toEqual([])
+  expect(await says(new RegExp(hashOf(2).slice(0, 7)))).toBe(true)
+  r.floating = 0
+  await ui.press({ key: 'act:switch' })
+  expect(changes()).toEqual(['switch --no-guess main'])
+  await ui.unmount()
+})
+
+test('while a change runs there is nothing to press: it can no longer be stopped', async ($, on) => {
+  let during: string[] | null = null
+  const { r, ui, answer, acts } = await branchPane($, on, { branches: ['main', 'feat/x', 'feat/y'] })
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  await ui.press({ key: 'act:delete' })
+  r.onChange = async () => {
+    during = await acts()
+  }
+  await answer('yes')
+  expect(during).toEqual([])
+  await ui.unmount()
+})
+
+test('how far down the list a branch is, as it is filtered', () => {
+  const lines = ['refs/heads/a', 'refs/heads/b', 'refs/remotes/origin/a', 'refs/remotes/origin/b'].map(full => [HEAD, '', full].join('\x1f'))
+  const s = { branch: { name: 'a' }, branches: parseRefs(lines.join('\n'), 'a').branches } as Snapshot
+  const top = (full: string, query = '', isWithRemotes = true) => branchTop(s, query, isWithRemotes, full) ?? NaN
+  expect(top('refs/heads/b') - top('refs/heads/a')).toBe(28)
+  expect(top('refs/remotes/origin/b')).toBeGreaterThan(top('refs/heads/b') + 28)
+  expect(top('refs/heads/b', 'B')).toBeLessThan(top('refs/heads/a'))
+  expect(top('refs/remotes/origin/b', '', false)).toBe(NaN)
+})
+
+test('as many branches as are listed fit in one drawing', async ($, on) => {
+  const { r, ui } = await branchPane($, on, {
+    branches: ['main', ...Array.from({ length: 400 }, (_, n) => `feature/a-rather-long-branch-name-as-people-write-${n}`)],
+    upstreams: Object.fromEntries(Array.from({ length: 400 }, (_, n) => [`feature/a-rather-long-branch-name-as-people-write-${n}`, `refs/remotes/origin/${n}`])),
+  })
+  await ui.press({ key: 'menu:refs/heads/feature/a-rather-long-branch-name-as-people-write-1' })
+  const nameOf = (n: number) => `line:refs/heads/feature/a-rather-long-branch-name-as-people-write-${n}`
+  const size = async () => JSON.stringify(await ui.drawn()).length
+  expect(await size()).toBeGreaterThan(50_000)
+  expect(await size()).toBeLessThan(215_000)
+  // In the order of the names, the last one listed is number 232: it comes with the scroll.
+  expect(await ui.find({ key: nameOf(0) })).toBeDefined()
+  expect(await ui.find({ key: nameOf(232) })).toBeUndefined()
+  await ui.redraw({ ...PANE.props, scroll: { offset: 190, bodyRows: 40 } })
+  expect(await ui.find({ key: nameOf(232) })).toBeDefined()
+  expect(await size()).toBeLessThan(215_000)
+  expect(r.toasts).toEqual([])
+  await ui.unmount()
 })

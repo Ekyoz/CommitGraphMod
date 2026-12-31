@@ -88,3 +88,34 @@ test('a worktree goes by the name of its repo', () => {
   expect(nameOf('/w/calm-turing', '/code/back/.git')).toBe('back')
   expect(nameOf('/code/back', '')).toBe('back')
 })
+
+test('refs: what there is to know before acting on a branch', () => {
+  const line = (full: string, symref = '', copy = '', worktree = '') => {
+    const upstream = copy.replace('refs/heads/', 'refs/remotes/origin/')
+    return [A, '', full, symref, upstream, worktree, copy && 'origin', copy].join('\x1f')
+  }
+  const { branches } = parseRefs(
+    [
+      line('refs/heads/main', '', 'refs/heads/main', '/code/app'),
+      line('refs/heads/done', '', 'refs/heads/done'),
+      // Started from a remote branch that was then deleted: this one never was.
+      line('refs/heads/part2', '', 'refs/heads/done'),
+      line('refs/heads/feat', '', 'refs/heads/main'),
+      line('refs/heads/alone'),
+      // Its upstream is a local branch that went: nothing was deleted on a remote.
+      [A, '', 'refs/heads/stacked', '', 'refs/heads/base', '', '.', 'refs/heads/base'].join('\x1f'),
+      // From the clone of an empty repo: nothing of that remote was ever here.
+      [A, '', 'refs/heads/first', '', 'refs/remotes/void/first', '', 'void', 'refs/heads/first'].join('\x1f'),
+      line('refs/remotes/origin/HEAD', 'refs/remotes/origin/main'),
+      line('refs/remotes/origin/main'),
+      line('refs/remotes/origin/other'),
+    ].join('\n'),
+    'main',
+  )
+  const by = Object.fromEntries(branches.map(b => [b.name, b]))
+  expect(by.main).toEqual({ full: 'refs/heads/main', name: 'main', isRemote: false, oid: A, upstream: 'refs/remotes/origin/main', isGone: false, worktree: '/code/app', isDefault: false })
+  expect(branches.filter(b => b.isGone).map(b => b.name)).toEqual(['done'])
+  expect(branches.filter(b => b.isDefault).map(b => b.name)).toEqual(['origin/main'])
+  for (const name of ['alone', 'part2', 'feat', 'stacked']) expect(by[name]?.upstream).toBe(null)
+  expect(by.alone?.worktree).toBe(null)
+})

@@ -39,6 +39,43 @@ export type Branch = {
   behind: number
 }
 
+export type BranchInfo = {
+  /** Full name (`refs/heads/main`). */
+  full: string
+  name: string
+  isRemote: boolean
+  oid: string
+  /** Full name of its own copy on the remote. Null if it follows a branch of another name, or none. */
+  upstream: string | null
+  /** That copy was deleted. */
+  isGone: boolean
+  /** The folder it is checked out in, this one or another worktree. */
+  worktree: string | null
+  /** The branch its remote starts on. */
+  isDefault: boolean
+}
+
+/** What is asked under a branch: which action, the name to type, whether to delete, and whether to lose commits. */
+export type BranchStep = 'actions' | 'create' | 'rename' | 'delete' | 'lost'
+
+/** Commits that no other branch or tag holds. */
+export type Loss = { name: string; commits: number }
+
+export type BranchMenu = {
+  /** The branch it is open under, by its full name; `gone` for all those whose remote branch was deleted. */
+  of: string
+  step: BranchStep
+  /** What stands in the field when it is drawn. */
+  name: string
+  /** What would be deleted, as it was when the question was asked. */
+  targets: BranchInfo[]
+  /** What would be lost with them, once that was looked for. */
+  lost: Loss[]
+  /** Why git refused. */
+  problem: string | null
+  isBusy: boolean
+}
+
 export type Snapshot = {
   root: string
   name: string
@@ -47,8 +84,8 @@ export type Snapshot = {
   commits: Commit[]
   /** Refs by commit. */
   refs: Record<string, Ref[]>
-  /** Every branch of the repo, for the filter. */
-  branches: { full: string; name: string; isRemote: boolean }[]
+  /** Every branch of the repo. */
+  branches: BranchInfo[]
   hasOlder: boolean
   /** `https://github.com/owner/repo`, when the remote is a known web host. */
   web: string | null
@@ -128,6 +165,10 @@ declare module 'claude-code' {
       screen: Screen
       /** What the branch list is narrowed to. */
       branchQuery: string
+      /** The actions open in the branch list. */
+      menu: Shaped<BranchMenu | null>
+      /** The branches deleted last, which can be made again. */
+      deleted: Shaped<BranchInfo[]>
       /** This session's copy of what `$.store` keeps for all of them. */
       settings: Shaped<GraphSettings>
       isFetching: boolean

@@ -2,11 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { Elements, EngineInterface, Register } from 'claude-code'
 
 import type { Commit, FileChange, Screen, GraphSettings, Snapshot } from '../types'
+import { branchActsOf, GONE } from './branch-acts'
 import { baseName, detailOf, diffOf, fetchAll, type Pulse, pulseOf, rootOf, searchCommits, sizeOf, snapshotOf, worktreeOf } from './git'
 import { WORKTREE } from './layout'
 import { type Kit, LINE_PX } from './parts'
 import { reveal } from './reveal'
-import { settingsScreen } from './screens'
+import { branchTop, MENU_PX, settingsScreen } from './screens'
 import { DEFAULTS, ROW_PX, settingsOf } from './settings'
 import { type Strings, stringsOf } from './strings'
 import { type Acts, diffPane, draw, glance, rowKey, type Surface } from './view'
@@ -35,7 +36,7 @@ const LESSER = [
 ]
 /** Older commits are read when fewer pixels than this are left under the screen, so that a quick scroll does not meet the end. */
 const AHEAD_PX = 3_000
-const snapshot = atom({ plugin: 'commit-graph', key: 'snapshot' } as const, null, { shape: 'snapshot-1' })
+const snapshot = atom({ plugin: 'commit-graph', key: 'snapshot' } as const, null, { shape: 'snapshot-2' })
 const watch = atom(
   { plugin: 'commit-graph', key: 'watch' } as const,
   { filter: null, page: 0, error: null, isLoaded: false },
@@ -47,6 +48,8 @@ const found = atom({ plugin: 'commit-graph', key: 'found' } as const, null, { sh
 const diff = atom({ plugin: 'commit-graph', key: 'diff' } as const, null, { shape: 'diff-2' })
 const screen = atom({ plugin: 'commit-graph', key: 'screen' } as const, 'graph')
 const branchQuery = atom({ plugin: 'commit-graph', key: 'branchQuery' } as const, '')
+const menu = atom({ plugin: 'commit-graph', key: 'menu' } as const, null, { shape: 'menu-1' })
+const deleted = atom({ plugin: 'commit-graph', key: 'deleted' } as const, [], { shape: 'deleted-1' })
 const settings = atom({ plugin: 'commit-graph', key: 'settings' } as const, DEFAULTS, { shape: 'settings-1' })
 const isFetching = atom({ plugin: 'commit-graph', key: 'isFetching' } as const, false)
 const isDismissed = atom({ plugin: 'commit-graph', key: 'isDismissed' } as const, false)
@@ -120,7 +123,10 @@ async function look($: EngineInterface, isForOlder: boolean): Promise<void> {
     return
   }
   const shown = await read($, snapshot)
-  if (shown && shown.root !== root) await startOver($) // the session moved to another repo
+  if (shown && shown.root !== root) {
+    await startOver($) // the session moved to another repo
+    await update($, deleted, () => [])
+  }
   const { view, order, remotes, tags } = await read($, settings)
   const { filter: chosen, page, error, isLoaded } = await read($, watch)
   const filter = chosen ?? view
@@ -138,6 +144,8 @@ async function look($: EngineInterface, isForOlder: boolean): Promise<void> {
   if (fresh.length > 0) {
     $.clock.after(FRESH_MS, () => update($, snapshot, s => (s ? { ...s, fresh: s.fresh.filter(h => !fresh.includes(h)) } : s)))
   }
+  const open = await read($, menu)
+  if (open && open.of !== GONE && !next.branches.some(b => b.full === open.of)) await update($, menu, () => null)
   // The branch looked at was deleted: the page read is already the one of all branches.
   if (filter.startsWith('refs/') && !next.branches.some(b => b.full === filter)) {
     await update($, watch, w => (w.filter === filter ? { ...w, filter: 'all', page: 0 } : w))
@@ -150,6 +158,7 @@ async function startOver($: EngineInterface): Promise<void> {
   ++typed
   await update($, selected, () => null)
   await update($, found, () => null)
+  await update($, menu, () => null)
   await update($, watch, w => ({ ...w, filter: null, page: 0, error: null }))
 }
 
@@ -279,6 +288,7 @@ function toTop($: EngineInterface): Promise<unknown> {
 
 async function show($: EngineInterface, next: Screen): Promise<void> {
   await update($, branchQuery, () => '')
+  await update($, menu, () => null)
   await update($, screen, () => next)
   await toTop($)
 }
@@ -321,6 +331,14 @@ async function fetchWhenDue($: EngineInterface, every: number, time: number): Pr
   await fetchRepo($, false)
 }
 
+function bringUp($: EngineInterface, key: string): Promise<void> {
+  return reveal(key, {
+    go: to => $.ui.scroll({ in: PANE, to, block: 'center' }).then(({ deny }) => deny === undefined, () => false),
+    offset: () => scrolled.offset,
+    sleep: ms => $.clock.sleep(ms),
+  })
+}
+
 /** Shows the commit the work stands on, wherever the page and the filter are. */
 async function goToHead($: EngineInterface): Promise<void> {
   const oid = (await read($, snapshot))?.branch.oid
@@ -333,11 +351,7 @@ async function goToHead($: EngineInterface): Promise<void> {
     await refresh($)
   }
   if ((await read($, selected)) !== oid) await select($, oid)
-  await reveal(rowKey(oid), {
-    go: to => $.ui.scroll({ in: PANE, to, block: 'center' }).then(({ deny }) => deny === undefined, () => false),
-    offset: () => scrolled.offset,
-    sleep: ms => $.clock.sleep(ms),
-  })
+  await bringUp($, rowKey(oid))
 }
 
 async function openDiff($: EngineInterface, commit: Commit | null, file: FileChange): Promise<void> {
@@ -353,6 +367,21 @@ async function openDiff($: EngineInterface, commit: Commit | null, file: FileCha
   }
 }
 
+/** Unfolded on the last row in sight, or under a branch just made, the actions would be out of it. */
+async function revealMenu($: EngineInterface, full: string): Promise<void> {
+  const s = await read($, snapshot)
+  const top = s ? branchTop(s, await read($, branchQuery), (await read($, settings)).remotes, full) : null
+  if (top === null || scrolled.bodyRows === 0) return
+  const from = scrolled.offset * LINE_PX
+  if (top > from && top + MENU_PX < from + scrolled.bodyRows * LINE_PX) return
+  await bringUp($, `menu:${full}`)
+}
+
+async function copyText($: EngineInterface, t: Strings, text: string, name: string, surface: Surface): Promise<void> {
+  const { isCopied } = await $.ui.copy({ text, surface })
+  $.ui.toast(isCopied ? t.copied(name) : t.notCopied)
+}
+
 function actsOf($: EngineInterface, t: Strings): Acts {
   return {
     select: hash => select($, hash),
@@ -366,10 +395,19 @@ function actsOf($: EngineInterface, t: Strings): Acts {
     narrow: query => void update($, branchQuery, () => query),
     refresh: () => fetchRepo($, true),
     openDiff: (commit, file) => openDiff($, commit, file),
-    copy: async (commit, surface) => {
-      const { isCopied } = await $.ui.copy({ text: commit.hash, surface })
-      $.ui.toast(isCopied ? t.copied(commit.hash.slice(0, 7)) : t.notCopied)
-    },
+    copy: (commit, surface) => copyText($, t, commit.hash, commit.hash.slice(0, 7), surface),
+    copyText: (text, surface) => copyText($, t, text, text, surface),
+    branch: branchActsOf($, {
+      t,
+      snapshot: () => read($, snapshot),
+      menu: () => read($, menu),
+      setMenu: next => update($, menu, () => next),
+      deleted: () => read($, deleted),
+      setDeleted: next => update($, deleted, () => next),
+      refresh: () => refresh($),
+      reveal: full => void revealMenu($, full).catch(() => undefined), // a reload cuts it short
+      renamed: (from, to) => update($, watch, w => (w.filter === from ? { ...w, filter: to } : w)),
+    }),
     mention: commit => $.prompt.fill({ text: t.mention(commit.hash.slice(0, 10), commit.subject), mode: 'insert' }),
     show: next => show($, next),
     goToHead: () => goToHead($),
@@ -388,7 +426,9 @@ async function openPane($: EngineInterface): Promise<void> {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const { autoOpen, language } = await loadSettings($)
-    await update($, isFetching, () => false) // a fetch cut short by a reload never says it ended
+    // Cut short by a reload, a fetch or a change to a branch never says it ended.
+    await update($, isFetching, () => false)
+    await update($, menu, () => null)
     await $.command.register({ name: 'commit-graph', description: stringsOf(language).commandHint })
     // The desktop app starts a session ahead, in an empty folder of its own, and
     // moves it to the project at the first message, with no second start: the
@@ -448,6 +488,8 @@ export const register: Register = on => {
       ...model,
       screen: current,
       query: await read($, branchQuery),
+      menu: await read($, menu),
+      deleted: await read($, deleted),
       selected: await read($, selected),
       detail: await read($, detail),
       found: await read($, found),

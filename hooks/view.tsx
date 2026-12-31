@@ -54,7 +54,7 @@ export function draw(kit: Kit, m: Model, acts: Acts): RenderElement {
   // Outside a repo there is nothing to say, and the pane is on its way out.
   if (!s) return <Box>{m.watch.error ? <Text color="error">{m.watch.error}</Text> : m.watch.isLoaded ? null : <Text dimColor>{m.t.loading}</Text>}</Box>
   const body = () => {
-    if (m.screen === 'branches') return branchList(kit, { ...m, found: '' }, s, acts)
+    if (m.screen === 'branches') return branchList(kit, { ...m, found: '' }, m.near, s, acts)
     return m.found ? foundList(kit, m, s, m.found, acts) : graph(kit, m, s, acts)
   }
   return (
