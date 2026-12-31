@@ -48,7 +48,7 @@ const found = atom({ plugin: 'commit-graph', key: 'found' } as const, null, { sh
 const diff = atom({ plugin: 'commit-graph', key: 'diff' } as const, null, { shape: 'diff-2' })
 const screen = atom({ plugin: 'commit-graph', key: 'screen' } as const, 'graph')
 const branchQuery = atom({ plugin: 'commit-graph', key: 'branchQuery' } as const, '')
-const menu = atom({ plugin: 'commit-graph', key: 'menu' } as const, null, { shape: 'menu-1' })
+const menu = atom({ plugin: 'commit-graph', key: 'menu' } as const, null, { shape: 'menu-2' })
 const deleted = atom({ plugin: 'commit-graph', key: 'deleted' } as const, [], { shape: 'deleted-1' })
 const settings = atom({ plugin: 'commit-graph', key: 'settings' } as const, DEFAULTS, { shape: 'settings-1' })
 const isFetching = atom({ plugin: 'commit-graph', key: 'isFetching' } as const, false)
@@ -281,6 +281,12 @@ async function search($: EngineInterface, text: string): Promise<void> {
   }
 }
 
+/** Typed with the branches open, a search shows what it finds. */
+async function searchFrom($: EngineInterface, text: string): Promise<void> {
+  if (text.trim() && (await read($, screen)) === 'branches') await show($, 'graph')
+  await search($, text)
+}
+
 function toTop($: EngineInterface): Promise<unknown> {
   scrolled = { ...scrolled, offset: 0 }
   return $.ui.scroll({ in: PANE, to: 'start' }).catch(() => undefined)
@@ -367,7 +373,17 @@ async function openDiff($: EngineInterface, commit: Commit | null, file: FileCha
   }
 }
 
-/** Unfolded on the last row in sight, or under a branch just made, the actions would be out of it. */
+/** Whether the menu of a branch would run past the foot of the screen, with more room over its row. */
+async function isTight($: EngineInterface, full: string): Promise<boolean> {
+  const s = await read($, snapshot)
+  const top = s ? branchTop(s, await read($, branchQuery), (await read($, settings)).remotes, full) : null
+  if (top === null || scrolled.bodyRows === 0) return false
+  const over = top - scrolled.offset * LINE_PX
+  const under = scrolled.bodyRows * LINE_PX - over
+  return under < MENU_PX && over > under
+}
+
+/** Under a branch just made, or in a pane too short, the menu would be out of sight. */
 async function revealMenu($: EngineInterface, full: string): Promise<void> {
   const s = await read($, snapshot)
   const top = s ? branchTop(s, await read($, branchQuery), (await read($, settings)).remotes, full) : null
@@ -391,7 +407,7 @@ function actsOf($: EngineInterface, t: Strings): Acts {
       await show($, 'graph')
       await refresh($)
     },
-    search: query => void search($, query),
+    search: query => void searchFrom($, query),
     narrow: query => void update($, branchQuery, () => query),
     refresh: () => fetchRepo($, true),
     openDiff: (commit, file) => openDiff($, commit, file),
@@ -405,6 +421,7 @@ function actsOf($: EngineInterface, t: Strings): Acts {
       deleted: () => read($, deleted),
       setDeleted: next => update($, deleted, () => next),
       refresh: () => refresh($),
+      isTight: full => isTight($, full),
       reveal: full => void revealMenu($, full).catch(() => undefined), // a reload cuts it short
       renamed: (from, to) => update($, watch, w => (w.filter === from ? { ...w, filter: to } : w)),
     }),
@@ -498,11 +515,12 @@ export const register: Register = on => {
     }
     const { offset, bodyRows } = e.props.scroll
     scrolled = { offset, bodyRows }
+    const bodyPx = bodyRows * LINE_PX
     // Each scroll asks for a drawing, so only the rows near the screen are in it: all of them would be
     // past what the app takes.
     const drawn = ({ reach, thrift }: typeof BEST) => {
       const near = { from: (offset - bodyRows * reach) * LINE_PX, to: (offset + bodyRows * (1 + reach)) * LINE_PX }
-      return draw(kit, { ...full, near, thrift }, acts)
+      return draw(kit, { ...full, bodyPx, near, thrift }, acts)
     }
     let tree = drawn(BEST)
     for (const next of LESSER) {

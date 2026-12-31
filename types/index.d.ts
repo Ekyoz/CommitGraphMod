@@ -65,6 +65,8 @@ export type BranchMenu = {
   /** The branch it is open under, by its full name; `gone` for all those whose remote branch was deleted. */
   of: string
   step: BranchStep
+  /** Over its row, where there is no room left under it. */
+  isUp: boolean
   /** What stands in the field when it is drawn. */
   name: string
   /** What would be deleted, as it was when the question was asked. */

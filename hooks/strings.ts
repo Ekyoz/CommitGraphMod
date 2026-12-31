@@ -42,6 +42,7 @@ export type Strings = {
     rename: string
     copy: string
     delete: string
+    deleteRemote: string
     anyway: string
     cancel: string
     working: string
@@ -166,6 +167,7 @@ const en: Strings = {
     rename: 'Rename',
     copy: 'Copy name',
     delete: 'Delete',
+    deleteRemote: 'Delete on the remote',
     anyway: 'Delete anyway',
     cancel: 'Cancel',
     working: 'Working…',
@@ -187,8 +189,8 @@ const en: Strings = {
     isDefault: 'The main branch of the remote cannot be deleted from here.',
     elsewhere: path => `In use in another worktree: ${path}`,
     claudeWorks: 'Claude is working in this folder. Switch once it is done.',
-    isGone: 'remote branch deleted',
-    gone: n => `${plural(n, 'local branch is', 'local branches are')} no longer on the remote.`,
+    isGone: 'Deleted on the remote',
+    gone: n => `${plural(n, 'branch is', 'branches are')} gone from the remote.`,
     clean: 'Clean up',
     askGone: (names, more) => `Delete here too: ${names}${more > 0 ? `, and ${more} more` : ''}?`,
     switched: name => `Now on ${name}`,
@@ -325,6 +327,7 @@ const fr: Strings = {
     rename: 'Renommer',
     copy: 'Copier le nom',
     delete: 'Supprimer',
+    deleteRemote: 'Supprimer à distance',
     anyway: 'Supprimer quand même',
     cancel: 'Annuler',
     working: 'En cours…',
@@ -346,8 +349,8 @@ const fr: Strings = {
     isDefault: 'La branche principale du dépôt distant ne se supprime pas d’ici.',
     elsewhere: path => `Utilisée dans un autre worktree : ${path}`,
     claudeWorks: 'Claude travaille dans ce dossier. Bascule quand il aura fini.',
-    isGone: 'supprimée à distance',
-    gone: n => `${pluriel(n, 'branche locale n’existe', 'branches locales n’existent')} plus sur le dépôt distant.`,
+    isGone: 'Supprimée à distance',
+    gone: n => `${pluriel(n, 'branche n’existe', 'branches n’existent')} plus à distance.`,
     clean: 'Nettoyer',
     askGone: (names, more) => `Supprimer aussi ici : ${names}${more > 0 ? `, et ${more} de plus` : ''} ?`,
     switched: name => `Tu es sur ${name}`,

@@ -31,9 +31,9 @@ claude plugin install commit-graph --marketplace Ekyoz/CommitGraphMod
 - Press a commit: its message and its files with line counts, and buttons to copy the hash, add it to the prompt, or open it on GitHub, GitLab or Bitbucket.
 - Press a file: its diff, in a pane of its own.
 - Press the branch chip: go to HEAD, the commit you are on.
-- Press the branch menu: all branches, HEAD, or one branch, with a filter to type in.
-- Press `…` on a branch: switch to it, start a new branch from it, rename it, delete it or copy its name. On a remote branch: get it locally, or delete it on the remote.
-- Clean up in one go the local branches whose remote branch was deleted.
+- Press the branch menu: all branches, HEAD, or one branch, with a filter to type in. It opens over the graph, and a press beside it closes it.
+- Press `…` on a branch for a menu: switch to it, start a new branch from it, rename it, delete it or copy its name. On a remote branch: get it locally, or delete it on the remote.
+- Clean up in one go the local branches whose remote branch was deleted. A crossed-out cloud marks them.
 - Scroll down: older commits load as you go, up to the 5,000 most recent.
 - Search the whole history by message, author or hash.
 - The refresh button runs `git fetch --all --prune` and reads the repo again: branches deleted on the remote go, local ones stay. It runs when pressed, or on a timer if you set one.

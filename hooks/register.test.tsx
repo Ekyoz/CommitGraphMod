@@ -705,13 +705,15 @@ async function branchPane($: Engine, on: On, given: Partial<Repo>) {
   return { r, clock, ui, acts, answer, changes, says }
 }
 
-test('the actions of a branch unfold under it, one branch at a time', async ($, on) => {
+test('the actions of a branch open in a menu, one at a time', async ($, on) => {
   const { r, ui, acts, clock } = await branchPane($, on, { branches: ['main', 'feat/x', 'feat/y'] })
   expect(await acts()).toEqual([])
   await ui.press({ key: 'menu:refs/heads/feat/x' })
   expect(await acts()).toEqual(['switch', 'create', 'rename', 'copy', 'delete'])
   await ui.press({ key: 'act:copy' })
   expect(r.copied).toEqual(['feat/x'])
+  expect(await acts()).toEqual([])
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
   await ui.press({ key: 'menu:refs/heads/feat/y' })
   expect((await acts()).length).toBe(5)
   // Deleted from a terminal meanwhile: what was open on it goes too.
@@ -721,6 +723,52 @@ test('the actions of a branch unfold under it, one branch at a time', async ($, 
   await ui.press({ key: 'menu:refs/heads/feat/x' })
   await ui.press({ key: 'menu:refs/heads/feat/x' })
   expect(await acts()).toEqual([])
+  await ui.unmount()
+})
+
+test('the menu of a branch lies over the list, on the side with room, and moves no row', async ($, on) => {
+  const names = Array.from({ length: 30 }, (_, n) => `b${String(n).padStart(2, '0')}`)
+  const { ui } = await branchPane($, on, { branches: ['main', ...names] })
+  const rowsOf = async () => (await ui.findAll({ type: 'Box' })).filter(b => String(b.props.key).startsWith('line:')).map(b => [b.props.key, b.props.minHeight])
+  const px = (lines: unknown) => Math.round(Number(lines) * LINE_PX)
+  const before = await rowsOf()
+  await ui.press({ key: 'menu:refs/heads/b02' })
+  const under = await ui.find({ key: 'menu' })
+  expect(under?.props.position).toBe('absolute')
+  // All branches, HEAD, a gap and a title stand over the first row; the menu comes right under the third.
+  expect(px(under?.props.top)).toBe(2 * 28 + 8 + 24 + 3 * 28)
+  expect(await rowsOf()).toEqual(before)
+  await ui.press({ key: 'menu:refs/heads/b20' })
+  const over = await ui.find({ key: 'menu' })
+  expect(over?.props.top).toBeUndefined()
+  // From the foot of the list: the gap, `main`, then the rows from b20 on.
+  expect(px(over?.props.bottom)).toBe(8 + 28 + 10 * 28)
+  await ui.press({ key: 'act:rename' })
+  expect((await ui.find({ key: 'menu' }))?.props.bottom).toBe(over?.props.bottom)
+  await ui.unmount()
+})
+
+test('the branches open over the graph, and a press beside them closes what is open', async ($, on) => {
+  const { ui, clock, acts } = await branchPane($, on, { branches: ['main', 'feat/x', 'origin/main'], upstreams: { 'feat/x': 'refs/remotes/origin/feat/x' } })
+  const keys = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.key))
+  // What is said of deleted branches comes first, before all there is to choose.
+  expect(keys.indexOf('act:clean')).toBeLessThan(keys.indexOf('branch:all'))
+  expect(keys).toContain(rowKey(HEAD))
+  expect((await ui.findAll({ type: 'Svg' })).filter(svg => svg.props.alt === 'Deleted on the remote').length).toBe(1)
+  await ui.press({ key: 'menu:refs/heads/feat/x' })
+  await ui.press({ key: 'branch:refs/heads/main' })
+  expect(await acts()).toEqual(['clean'])
+  expect(await ui.find({ key: 'narrow' })).toBeDefined()
+  await ui.press({ key: rowKey(HEAD) })
+  expect(await ui.find({ key: 'narrow' })).toBeUndefined()
+  expect(await ui.find({ key: 'act:clean' })).toBeUndefined()
+  // It only closed them: the commit is not open.
+  expect(await ui.find({ key: 'copy' })).toBeUndefined()
+  // Typed with the branches open, a search shows what it finds.
+  await ui.press({ key: 'branches' })
+  await ui.input({ key: 'search', text: 'first', kind: 'change' })
+  expect(await ui.find({ key: 'narrow' })).toBeUndefined()
+  await clock.advance(250)
   await ui.unmount()
 })
 
@@ -957,9 +1005,12 @@ test('how far down the list a branch is, as it is filtered', () => {
 })
 
 test('as many branches as are listed fit in one drawing', async ($, on) => {
+  const names = Array.from({ length: 400 }, (_, n) => `feature/a-rather-long-branch-name-as-people-write-${n}`)
+  const oid = (n: number) => String(n).padStart(40, '0')
   const { r, ui } = await branchPane($, on, {
-    branches: ['main', ...Array.from({ length: 400 }, (_, n) => `feature/a-rather-long-branch-name-as-people-write-${n}`)],
-    upstreams: Object.fromEntries(Array.from({ length: 400 }, (_, n) => [`feature/a-rather-long-branch-name-as-people-write-${n}`, `refs/remotes/origin/${n}`])),
+    branches: ['main', ...names, 'origin/main'],
+    upstreams: Object.fromEntries(names.map(name => [name, `refs/remotes/origin/${name}`])),
+    log: Array.from({ length: 200 }, (_, n) => [n === 0 ? HEAD : oid(n), oid(n + 1), 'Ada Lovelace', 'ada@x', '100', 'a message of about the length that people write'].join('\x1f')),
   })
   await ui.press({ key: 'menu:refs/heads/feature/a-rather-long-branch-name-as-people-write-1' })
   const nameOf = (n: number) => `line:refs/heads/feature/a-rather-long-branch-name-as-people-write-${n}`

@@ -14,7 +14,7 @@ let askedAt = 0
 /** One change at a time, and nothing else opens meanwhile. */
 let isActing = false
 
-const opened = (of: string, step: BranchStep = 'actions'): BranchMenu => ({ of, step, name: '', targets: [], lost: [], problem: null, isBusy: false })
+const opened = (of: string, step: BranchStep = 'actions'): BranchMenu => ({ of, step, isUp: false, name: '', targets: [], lost: [], problem: null, isBusy: false })
 
 export const isCurrent = (b: BranchInfo, s: Snapshot): boolean => !b.isRemote && b.name === s.branch.name
 
@@ -33,7 +33,9 @@ type Host = {
   setDeleted: (next: BranchInfo[]) => Promise<unknown>
   refresh: () => Promise<unknown>
   renamed: (from: string, to: string) => Promise<unknown>
-  /** Scrolls the actions just unfolded into view. */
+  /** Whether the menu has more room over its row than under it. */
+  isTight: (of: string) => Promise<boolean>
+  /** Scrolls the menu just opened into view. */
   reveal: (of: string) => void
 }
 
@@ -52,7 +54,7 @@ export type BranchActs = {
   forget: () => Promise<void>
 }
 
-export function branchActsOf($: EngineInterface, { t, snapshot, menu, setMenu, deleted, setDeleted, refresh, renamed, reveal }: Host): BranchActs {
+export function branchActsOf($: EngineInterface, { t, snapshot, menu, setMenu, deleted, setDeleted, refresh, renamed, isTight, reveal }: Host): BranchActs {
   const words = t.branch
 
   const reasonOf = (error: unknown) => {
@@ -65,6 +67,12 @@ export function branchActsOf($: EngineInterface, { t, snapshot, menu, setMenu, d
     if (isActing) $.ui.toast(words.working)
     else await setMenu(next)
     return !isActing
+  }
+
+  /** From one step to the next, a menu stays on its side of the row. */
+  const wasUp = async (of: string) => {
+    const m = await menu()
+    return m?.of === of && m.isUp
   }
 
   /** Runs one change, then reads the repo again. What it returns is what the menu shows next. */
@@ -109,20 +117,21 @@ export function branchActsOf($: EngineInterface, { t, snapshot, menu, setMenu, d
   return {
     toggle: async of => {
       const isOpen = (await menu())?.of === of
-      if ((await open(isOpen ? null : opened(of))) && !isOpen) reveal(of)
+      const isUp = !isOpen && (await isTight(of))
+      if ((await open(isOpen ? null : { ...opened(of), isUp })) && !isOpen && !isUp) reveal(of)
     },
     close: async () => {
       await open(null)
     },
     toActions: async () => {
       const m = await menu()
-      if (m) await open(opened(m.of))
+      if (m) await open({ ...opened(m.of), isUp: m.isUp })
     },
     ask: async (step, b) => {
-      await open({ ...opened(b.full, step), name: step === 'rename' ? b.name : '' })
+      await open({ ...opened(b.full, step), isUp: await wasUp(b.full), name: step === 'rename' ? b.name : '' })
     },
     askDelete: async (of, targets) => {
-      await open({ ...opened(of, 'delete'), targets })
+      await open({ ...opened(of, 'delete'), isUp: await wasUp(of), targets })
       askedAt = await $.clock.now()
     },
 
@@ -131,7 +140,7 @@ export function branchActsOf($: EngineInterface, { t, snapshot, menu, setMenu, d
       await attempt(async (s, m) => {
         const b = s.branches.find(x => x.full === m.of)
         if (!b) return null
-        if (m.step === 'rename' && name === b.name) return opened(m.of)
+        if (m.step === 'rename' && name === b.name) return { ...opened(m.of), isUp: m.isUp }
         if (!(await isName($, s.root, name))) return { ...m, name, problem: words.badName }
         const full = `refs/heads/${name}`
         if (s.branches.some(x => x.full === full)) return { ...m, name, problem: words.taken(name) }
@@ -161,7 +170,7 @@ export function branchActsOf($: EngineInterface, { t, snapshot, menu, setMenu, d
           await setDeleted(done)
           $.ui.toast(words.deleted(done.map(b => b.name)))
         }
-        return problem ? { ...opened(m.of), problem } : null
+        return problem ? { ...opened(m.of), isUp: m.isUp, problem } : null
       })
     },
 

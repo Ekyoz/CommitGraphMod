@@ -9,6 +9,8 @@ export function glyph({ Svg }: Kit, name: IconName, color?: string, size = 14) {
   return <Svg source={icon(name, color)} alt="" width={size} height={size} />
 }
 
+export type PressArgument = Parameters<Parameters<Kit['Button']>[0]['onPress']>[0]
+
 export type Tool = { key: string; name: IconName; label: string; press: Parameters<Kit['Button']>[0]['onPress']; isTurning?: boolean }
 
 /**
@@ -50,6 +52,34 @@ export function tools({ Box, Button, Svg, Text }: Kit, list: Tool[], isOnPlate =
   )
 }
 
+/** The plate of what is open, with the app's round corners: only a border has them, so it is there and not seen. */
+export const lit = (isLit: boolean, color: string) => ({ borderStyle: 'round', borderColor: 'rgba(0,0,0,0)', backgroundColor: isLit ? color : undefined })
+
+/** An icon that tells something, and says it in words beside itself under the pointer. */
+export function mark({ Box, Svg, Text }: Kit, key: string, name: IconName, label: string, color: string) {
+  return (
+    <Box key={`mark:${key}`} flexShrink={0} alignItems="center">
+      <Svg source={icon(name, color)} alt={label} width={14} height={14} />
+      <Box
+        position="absolute"
+        top={0}
+        bottom={0}
+        right={2.4}
+        display="none"
+        hover={{ display: 'flex' }}
+        width={Math.ceil(label.length * 0.85) + 2}
+        alignItems="center"
+        justifyContent="center"
+        backgroundColor="userMessageBackgroundHover"
+      >
+        <Text size="caption" wrap="truncate-end">
+          {label}
+        </Text>
+      </Box>
+    </Box>
+  )
+}
+
 /** A chip with real text: the plate behind it takes whatever size the text gives. */
 export function chip(kit: Kit, key: string, text: string, color: string, options: { icon?: IconName; isStrong?: boolean } = {}) {
   const { Box, Svg, Text } = kit
@@ -85,10 +115,10 @@ export function spacer({ Svg }: Kit, width: number, height: number) {
 }
 
 /** A native button over the whole row: its hover, its focus ring, and no gap in the lanes. */
-export function hit({ Box, Button, Svg }: Kit, key: string, label: string, height: number, press: () => unknown) {
+export function hit({ Box, Button, Svg }: Kit, key: string, label: string, height: number, press: (e: PressArgument) => unknown) {
   return (
     <Box position="absolute" top={0} left={0} right={0}>
-      <Button key={key} plain label={label} onPress={() => press()}>
+      <Button key={key} plain label={label} onPress={async e => press(e)}>
         <Svg source={BLANK} alt="" width={4000} height={height} />
       </Button>
     </Box>
