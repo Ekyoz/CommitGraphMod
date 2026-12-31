@@ -1,6 +1,11 @@
 {
   "name": "commit-graph",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "description": "Live commit graph of the session's repo in a pane, drawn in vector with native rows",
+  "author": { "name": "Ekyoz", "url": "https://github.com/Ekyoz" },
+  "homepage": "https://github.com/Ekyoz/CommitGraphMod",
+  "repository": "https://github.com/Ekyoz/CommitGraphMod",
+  "license": "MIT",
+  "keywords": ["git", "commit-graph", "desktop", "pane"],
   "types": "./types/index.d.ts"
 }

@@ -1,5 +1,6 @@
 {
   "name": "commit-graph-mod",
+  "description": "A live, IDE-style Git commit graph for the Claude Code desktop app",
   "owner": { "name": "Ekyoz" },
   "plugins": [{ "name": "commit-graph", "source": "./" }]
 }
