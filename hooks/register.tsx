@@ -5,10 +5,11 @@ import type { Commit, FileChange, Screen, GraphSettings, Snapshot } from '../typ
 import { baseName, detailOf, diffOf, fetchAll, type Pulse, pulseOf, rootOf, searchCommits, sizeOf, snapshotOf, worktreeOf } from './git'
 import { WORKTREE } from './layout'
 import { type Kit, LINE_PX } from './parts'
+import { reveal } from './reveal'
 import { settingsScreen } from './screens'
 import { DEFAULTS, ROW_PX, settingsOf } from './settings'
 import { type Strings, stringsOf } from './strings'
-import { type Acts, diffPane, draw, glance, rowKey } from './view'
+import { type Acts, diffPane, draw, glance, rowKey, type Surface } from './view'
 
 const PANE = 'commit-graph'
 const DIFF_PANE = 'commit-graph-diff'
@@ -32,18 +33,10 @@ const LESSER = [
 ]
 /** Older commits are read when fewer pixels than this are left under the screen, so that a quick scroll does not meet the end. */
 const AHEAD_PX = 3_000
-/** The Mac's own folder dialog, brought to the front. */
-const FOLDER_DIALOG = `function run([prompt, folder]) {
-  const app = Application.currentApplication()
-  app.includeStandardAdditions = true
-  app.activate()
-  return app.chooseFolder({ withPrompt: prompt, defaultLocation: Path(folder) }).toString()
-}`
-
 const snapshot = atom({ plugin: 'commit-graph', key: 'snapshot' } as const, null, { shape: 'snapshot-1' })
 const watch = atom(
   { plugin: 'commit-graph', key: 'watch' } as const,
-  { picked: null, filter: null, page: 0, error: null, isLoaded: false },
+  { filter: null, page: 0, error: null, isLoaded: false },
   { shape: 'watch-1' },
 )
 const selected = atom({ plugin: 'commit-graph', key: 'selected' } as const, null)
@@ -71,6 +64,8 @@ let restsUntil = 0
 let seen: { view: string; hashes: Set<string> } = { view: '', hashes: new Set() }
 let typed = 0
 let sessionRoot: { cwd: string; root: string | null } = { cwd: '', root: null }
+/** The pane was closed because the session left its repo: it comes back with one. */
+let isAway = false
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const words = async ($: EngineInterface): Promise<Strings> => stringsOf((await read($, settings)).language)
@@ -90,10 +85,8 @@ async function saveSettings($: EngineInterface, next: GraphSettings): Promise<vo
   await refresh($)
 }
 
-/** The repo to draw: the one picked here, else the one the session works in. */
+/** The repo to draw: the one the session works in. */
 async function currentRoot($: EngineInterface): Promise<string | null> {
-  const { picked } = await read($, watch)
-  if (picked) return picked
   const cwd = await $.session.cwd()
   // A folder that is no repo may become one, so only a found root is kept.
   if (sessionRoot.cwd !== cwd || !sessionRoot.root) sessionRoot = { cwd, root: await rootOf($, cwd) }
@@ -115,14 +108,18 @@ async function look($: EngineInterface, isForOlder: boolean): Promise<void> {
     if (lastKey === `none:${folder}`) return
     lastKey = `none:${folder}`
     await update($, snapshot, () => null)
-    await update($, watch, w => ({ ...w, error: null, isLoaded: true, folder }))
+    await update($, watch, w => ({ ...w, error: null, isLoaded: true }))
+    if (await isOpen($)) {
+      isAway = true
+      await $.ui.close({ id: PANE })
+    }
     return
   }
   const shown = await read($, snapshot)
   if (shown && shown.root !== root) await startOver($) // the session moved to another repo
   const { view, order, remotes, tags } = await read($, settings)
-  const { filter: picked, page, error, isLoaded } = await read($, watch)
-  const filter = picked ?? view
+  const { filter: chosen, page, error, isLoaded } = await read($, watch)
+  const filter = chosen ?? view
   const pulse = isForOlder && lastPulse?.root === root ? lastPulse.pulse : await pulseOf($, root)
   lastPulse = { root, pulse }
   const place = JSON.stringify([root, filter, page, order, remotes, tags])
@@ -199,12 +196,20 @@ async function catchUp($: EngineInterface): Promise<void> {
   }
 }
 
+const isOpen = async ($: EngineInterface): Promise<boolean> => (await $.ui.panes()).some(p => p.id === PANE)
+
 async function poll($: EngineInterface): Promise<void> {
   if (isReading) return
-  if (!(await $.ui.panes()).some(p => p.id === PANE)) return // closed: ask git nothing
+  const isShown = await isOpen($)
+  if (!isShown && !isAway) return // closed: ask git nothing
   const start = await $.clock.now()
   if (start < restsUntil) return
   const { refresh: seconds, autoFetch } = await loadSettings($)
+  if (!isShown) {
+    restsUntil = start + Number(seconds) * 1_000 - TICK_MS / 2
+    if (!(await currentRoot($))) return
+    await openPane($)
+  }
   const minute = Math.floor(start / 60_000) * 60_000
   if ((await read($, now)) !== minute) await update($, now, () => minute)
   await refresh($)
@@ -271,32 +276,14 @@ async function show($: EngineInterface, next: Screen): Promise<void> {
   await toTop($)
 }
 
-/** `null` goes back to the session's own folder. */
-async function pick($: EngineInterface, root: string | null): Promise<void> {
-  await startOver($)
-  await update($, watch, w => ({ ...w, picked: root }))
-  await show($, 'graph')
-  await refresh($)
-}
-
-async function openPath($: EngineInterface, text: string): Promise<void> {
-  const home = (await $.env.get('HOME')) ?? ''
-  const path = text.trim().replace(/^~(?=\/|$)/, home)
-  if (!path) return
-  const root = await rootOf($, path)
-  if (root) await pick($, root)
-  else $.ui.toast((await words($)).notRepo(path))
-}
-
-async function chooseFolder($: EngineInterface): Promise<void> {
-  const t = await words($)
+async function openWeb($: EngineInterface, url: string, surface: Surface): Promise<void> {
   const { platform } = await $.session.info()
-  if (platform !== 'macos') return $.ui.toast(t.noFolderDialog)
-  const from = (await read($, snapshot))?.root ?? (await $.session.cwd())
-  const argv = ['osascript', '-l', 'JavaScript', '-e', FOLDER_DIALOG, t.chooseFolderPrompt, from]
-  const ran = await $.process.run(argv, { timeoutMs: 600_000 }).catch(() => null)
-  if (ran?.exitCode === 0) await openPath($, ran.stdout)
-  else if (!ran?.stderr.includes('-128')) $.ui.toast(t.noFolderDialog) // -128: the person cancelled
+  const opener = surface !== 'desktop' ? null : platform === 'macos' ? 'open' : platform === 'linux' ? 'xdg-open' : null
+  const ran = opener ? await $.process.run([opener, url], { timeoutMs: 10_000 }).catch(() => null) : null
+  if (ran?.exitCode === 0) return
+  const t = await words($)
+  const { isCopied } = await $.ui.copy({ text: url, surface })
+  $.ui.toast(isCopied ? t.linkCopied : t.notCopied)
 }
 
 async function fetchRepo($: EngineInterface, isAsked: boolean): Promise<void> {
@@ -306,6 +293,7 @@ async function fetchRepo($: EngineInterface, isAsked: boolean): Promise<void> {
   try {
     const problem = await fetchAll($, s.root)
     if (problem && isAsked) $.ui.toast(`Fetch: ${problem}`)
+    if (isAsked) lastKey = '' // read again, even where nothing seems to have moved
     await refresh($)
   } catch (error) {
     if (isAsked) $.ui.toast(`Fetch: ${messageOf(error)}`)
@@ -338,7 +326,11 @@ async function goToHead($: EngineInterface): Promise<void> {
     await refresh($)
   }
   if ((await read($, selected)) !== oid) await select($, oid)
-  await $.ui.scroll({ in: PANE, to: { key: rowKey(oid) }, block: 'center' }).catch(() => undefined)
+  await reveal(rowKey(oid), {
+    go: to => $.ui.scroll({ in: PANE, to, block: 'center' }).then(({ deny }) => deny === undefined, () => false),
+    offset: () => scrolled.offset,
+    sleep: ms => $.clock.sleep(ms),
+  })
 }
 
 async function openDiff($: EngineInterface, commit: Commit | null, file: FileChange): Promise<void> {
@@ -365,7 +357,7 @@ function actsOf($: EngineInterface, t: Strings): Acts {
     },
     search: query => void search($, query),
     narrow: query => void update($, branchQuery, () => query),
-    fetch: () => fetchRepo($, true),
+    refresh: () => fetchRepo($, true),
     openDiff: (commit, file) => openDiff($, commit, file),
     copy: async (commit, surface) => {
       const { isCopied } = await $.ui.copy({ text: commit.hash, surface })
@@ -374,15 +366,14 @@ function actsOf($: EngineInterface, t: Strings): Acts {
     mention: commit => $.prompt.fill({ text: t.mention(commit.hash.slice(0, 10), commit.subject), mode: 'insert' }),
     show: next => show($, next),
     goToHead: () => goToHead($),
-    chooseFolder: () => chooseFolder($),
-    followSession: () => pick($, null),
-    openPath: path => void openPath($, path),
+    openWeb: (url, surface) => openWeb($, url, surface),
     set: async (key, value) => saveSettings($, { ...(await read($, settings)), [key]: value }),
     reset: () => saveSettings($, DEFAULTS),
   }
 }
 
 async function openPane($: EngineInterface): Promise<void> {
+  isAway = false
   await $.ui.open({ id: PANE, title: (await words($)).title })
 }
 
@@ -393,7 +384,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'commit-graph', description: stringsOf(language).commandHint })
     void (async () => {
       const isWanted = autoOpen && !(await read($, isDismissed))
-      if (isWanted && ((await read($, watch)).picked || (await rootOf($, e.cwd)))) await openPane($)
+      if (isWanted && (await rootOf($, e.cwd))) await openPane($)
       await poll($)
     })()
     $.clock.every(TICK_MS, () => poll($))
@@ -412,12 +403,13 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'commit-graph' }, async $ => {
+    const t = await words($)
+    if (!(await currentRoot($))) return { text: t.noRepo }
     await update($, isDismissed, () => false)
     await openPane($)
     await refresh($)
-    const t = await words($)
     const s = await read($, snapshot)
-    return { text: s ? t.openedRepo(s.name) : t.openedEmpty }
+    return { text: s ? t.openedRepo(s.name) : ((await read($, watch)).error ?? t.noRepo) }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

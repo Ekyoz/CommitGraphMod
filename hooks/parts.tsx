@@ -9,6 +9,47 @@ export function glyph({ Svg }: Kit, name: IconName, color?: string, size = 14) {
   return <Svg source={icon(name, color)} alt="" width={size} height={size} />
 }
 
+export type Tool = { key: string; name: IconName; label: string; press: Parameters<Kit['Button']>[0]['onPress']; isTurning?: boolean }
+
+/**
+ * Buttons that are icons, with the app's own plate where they stand among words. The app shows no name for
+ * one, so its name comes up beside them under the pointer.
+ */
+export function tools({ Box, Button, Svg, Text }: Kit, list: Tool[], isOnPlate = false) {
+  return (
+    <Box flexShrink={0} alignItems="center" gap="xs">
+      <Box width={0} height={1.4}>
+        {list.map(({ key, label }) => (
+          <Box
+            position="absolute"
+            top={0}
+            bottom={0}
+            right={0}
+            display="none"
+            hover={{ scope: `tool:${key}`, display: 'flex' }}
+            width={Math.ceil(label.length * 0.85) + 2}
+            alignItems="center"
+            justifyContent="center"
+            backgroundColor="userMessageBackground"
+          >
+            <Text size="caption" wrap="truncate-end">
+              {label}
+            </Text>
+          </Box>
+        ))}
+      </Box>
+      {list.map(({ key, name, label, press, isTurning }) => (
+        // A scope alone lights nothing: the app wants the hovered one to change too, if only to what it is.
+        <Button key={key} plain={isOnPlate ? undefined : true} label={label} onPress={press} hover={{ scope: `tool:${key}`, dimColor: false }}>
+          <Box alignItems="center" justifyContent="center" width={isOnPlate ? undefined : 4} height={isOnPlate ? undefined : 1.35}>
+            <Svg source={icon(name, undefined, isTurning)} alt="" width={16} height={16} />
+          </Box>
+        </Button>
+      ))}
+    </Box>
+  )
+}
+
 /** A chip with real text: the plate behind it takes whatever size the text gives. */
 export function chip(kit: Kit, key: string, text: string, color: string, options: { icon?: IconName; isStrong?: boolean } = {}) {
   const { Box, Svg, Text } = kit

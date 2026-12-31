@@ -17,7 +17,7 @@ const PANE = {
 const hashOf = (n: number) => String(n).repeat(40)
 const HEAD = hashOf(3)
 
-type Repo = { root: string | null; cwd: string; branches: string[]; platform: 'macos' | 'linux'; status: string; log: string[]; asked: string[]; toasts: string[]; opened: string[]; stored: Map<string, unknown>; isBroken: boolean }
+type Repo = { root: string | null; cwd: string; branches: string[]; platform: 'macos' | 'windows'; copied: string[]; status: string; log: string[]; asked: string[]; toasts: string[]; opened: string[]; stored: Map<string, unknown>; isBroken: boolean }
 
 /** The engine and git, as this mod sees them: a repo of three commits on `main`. */
 function repo(on: On, given: Partial<Repo> = {}) {
@@ -27,6 +27,7 @@ function repo(on: On, given: Partial<Repo> = {}) {
     cwd: '/code/app',
     branches: ['main'],
     platform: 'macos',
+    copied: [],
     status: `# branch.oid ${HEAD}\0# branch.head main\0`,
     log: [line(3, 'third'), line(2, 'second'), line(1, 'first')],
     asked: [],
@@ -41,6 +42,10 @@ function repo(on: On, given: Partial<Repo> = {}) {
   on('command.run', () => ({ text: '' }))
   on('session.cwd', () => ({ value: r.cwd }))
   on('session.info', () => ({ value: { platform: r.platform } as never }))
+  on('ui.copy', (_, e) => {
+    r.copied.push(e.text)
+    return { value: { isCopied: true } }
+  })
   on('command.register', () => ({ value: { command: 'commit-graph' } }))
   on('store.get', (_, e) => ({ value: r.stored.get(e.key) }))
   on('store.set', (_, e) => {
@@ -52,21 +57,26 @@ function repo(on: On, given: Partial<Repo> = {}) {
     r.opened.push(e.id)
     return { value: { isPlaced: true } }
   })
+  on('ui.close', (_, e) => {
+    r.opened = r.opened.filter(id => id !== e.id)
+    return { value: undefined }
+  })
   on('ui.panes', () => ({ value: r.opened.map(id => ({ id, title: id, isShown: true, isFocused: false, isPlaced: true })) }))
   on('ui.toast', (_, e) => {
     r.toasts.push(e.text)
     return { value: undefined }
   })
   on('process.run', (_, e) => {
-    if (e.argv[0] === 'osascript') {
-      r.asked.push('dialog')
-      return { value: { exitCode: 0, stdout: '/code/other\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv[0] === 'open') {
+      r.asked.push(e.argv.join(' '))
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     const args = e.argv.slice(4)
     r.asked.push(args.join(' '))
     const out = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: exitCode ? 'fatal: broken' : '', isStdoutTruncated: false, isStderrTruncated: false } })
-    const root = e.init?.cwd === '/code/other' ? '/code/other' : r.root
+    const root = e.init?.cwd === '/code/other' ? '/code/other' : e.init?.cwd === '/notes' ? null : r.root
     if (args[0] === 'rev-parse') return !root ? out('', 128) : args[1] === '--show-toplevel' ? out(`${root}\n`) : out(`${root}/.git\n`)
+    if (args[0] === 'remote') return out('git@github.com:me/app.git\n')
     if (args[0] === 'status') return out(r.status, r.isBroken ? 128 : 0)
     if (args.some(a => a.startsWith('--author='))) return out('')
     if (args[0] === 'for-each-ref') return out(r.branches.map(b => `${HEAD}\x1f\x1frefs/${b.includes('origin/') ? 'remotes' : 'heads'}/${b}\x1f\n`).join(''))
@@ -97,10 +107,10 @@ async function scroll($: Engine, ui: Mounted<'desktop', 'Pane'>, px: number): Pr
 }
 
 /** A straight history, the newest first: number `count` down to 1. */
-const historyOf = (count: number) => {
+const historyOf = (count: number, head = count) => {
   const hash = (n: number) => `${n}f`.padEnd(40, '0')
   const log = Array.from({ length: count }, (_, k) => count - k).map(n => [hash(n), n > 1 ? hash(n - 1) : '', 'Ada', 'ada@x', '100', `number ${n}`].join('\x1f'))
-  return { hash, log, status: `# branch.oid ${hash(count)}\0# branch.head main\0` }
+  return { hash, log, status: `# branch.oid ${hash(head)}\0# branch.head main\0` }
 }
 
 const start = { cwd: '/code/app', surface: 'desktop', isInteractive: false } as const
@@ -157,6 +167,30 @@ test('a press opens a commit, a second one closes it, a file opens its diff', as
   await diff.unmount()
 })
 
+test('an open commit is copied, or opened on the web, by buttons that say their name', async ($, on) => {
+  const { r, clock } = repo(on)
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ key: 'copy' })).toBeUndefined()
+  await ui.press({ key: rowKey(HEAD) })
+  // A picture alone would say nothing to who cannot see it.
+  for (const key of ['copy', 'mention', 'web']) {
+    const button = await ui.find({ key, type: 'Button' })
+    expect(String(button?.props.label).length).toBeGreaterThan(5)
+  }
+  await ui.press({ key: 'copy' })
+  expect(r.copied).toEqual([HEAD])
+  await ui.press({ key: 'web' })
+  expect(r.asked).toContain(`open https://github.com/me/app/commit/${HEAD}`)
+
+  // Where no browser can be opened, the address is copied.
+  r.platform = 'windows'
+  await ui.press({ key: 'web' })
+  expect(r.copied.at(-1)).toBe(`https://github.com/me/app/commit/${HEAD}`)
+  await ui.unmount()
+})
+
 test('uncommitted files have a row of their own', async ($, on) => {
   const { clock } = repo(on, { status: `# branch.oid ${HEAD}\0# branch.head main\0? notes.md\0` })
   await $.session.start(start)
@@ -184,23 +218,32 @@ test('a search shows what git finds, and an empty one the graph again', async ($
   await ui.unmount()
 })
 
-test('outside a repo it stays closed, and the command offers another folder', async ($, on) => {
+test('outside a repo nothing is shown, even when asked for', async ($, on) => {
   const { r, clock } = repo(on, { root: null })
   await $.session.start(start)
   await clock.settle()
+  expect((await run($)).text).toBe('This folder is not a git repository.')
+  await clock.advance(4_000)
   expect(r.opened).toEqual([])
-
-  await run($)
-  const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: 'This folder is not a git repository.' })).toBeDefined()
-  expect(await ui.find({ key: 'folder' })).toBeDefined()
-  expect(await ui.find({ key: 'path' })).toBeDefined()
 
   // The folder becomes one.
   r.root = '/code/app'
-  await clock.advance(2_000)
-  expect(await ui.find({ key: rowKey(HEAD) })).toBeDefined()
-  await ui.unmount()
+  expect((await run($)).text).toBe('Opened the commit graph of app.')
+  expect(r.opened).toEqual(['commit-graph'])
+})
+
+test('the pane goes when the session leaves its repo, and comes back with it', async ($, on) => {
+  const { r, clock } = repo(on)
+  await $.session.start(start)
+  await clock.settle()
+  expect(r.opened).toEqual(['commit-graph'])
+  r.cwd = '/notes'
+  await clock.advance(4_000)
+  expect(r.opened).toEqual([])
+  r.cwd = '/code/other'
+  await clock.advance(4_000)
+  expect(r.opened).toEqual(['commit-graph'])
+  expect((await run($)).text).toBe('Opened the commit graph of other.')
 })
 
 test('it opens by itself only where the settings say so', async ($, on) => {
@@ -319,6 +362,21 @@ test('scrolling down adds older commits under the others, which stay, as does wh
   await ui.unmount()
 })
 
+test('a press on the branch pill opens HEAD, however far down', async ($, on) => {
+  const { hash, log, status } = historyOf(500, 350)
+  const { clock } = repo(on, { log, status })
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ key: rowKey(hash(350)) })).toBeUndefined()
+  const pressed = ui.press({ key: 'head' })
+  for (let k = 0; k < 40; k++) await clock.advance(30)
+  await pressed
+  expect(await ui.find({ key: rowKey(hash(350)) })).toBeDefined()
+  expect(await ui.find({ key: 'copy' })).toBeDefined()
+  await ui.unmount()
+})
+
 test('only the graph loads older commits: not the branch list, nor a search', async ($, on) => {
   const { log, status } = historyOf(500)
   const { clock, r } = repo(on, { log, status })
@@ -404,32 +462,28 @@ test('the repo is the one of the session folder, followed when it changes', asyn
   await $.session.start(start)
   await clock.settle()
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: 'app' })).toBeDefined()
+  await ui.press({ key: rowKey(HEAD) })
+  expect(await ui.find({ key: 'file:src/a.ts' })).toBeDefined()
   r.cwd = '/code/other'
   await clock.advance(2_000)
-  expect(await ui.find({ type: 'Text', text: 'other' })).toBeDefined()
+  // Another repo: what was open in the last one is not.
+  expect(await ui.find({ key: 'file:src/a.ts' })).toBeUndefined()
+  expect((await run($)).text).toBe('Opened the commit graph of other.')
   await ui.unmount()
 })
 
-test('another repo is chosen in the folder dialog, and the session one taken back', async ($, on) => {
+test('the header refreshes, remotes included, and offers no other repo', async ($, on) => {
   const { r, clock } = repo(on)
   await $.session.start(start)
   await clock.settle()
   const ui = await $.ui.mount(PANE)
-  await ui.press({ key: 'repo' })
-  expect(await ui.find({ key: 'follow' })).toBeUndefined()
-  await ui.press({ key: 'folder' })
-  expect(r.asked).toContain('dialog')
-  expect(await ui.find({ type: 'Text', text: 'other' })).toBeDefined()
-
-  await ui.press({ key: 'repo' })
-  await ui.press({ key: 'follow' })
-  expect(await ui.find({ type: 'Text', text: 'app' })).toBeDefined()
-
-  r.platform = 'linux'
-  await ui.press({ key: 'repo' })
-  await ui.press({ key: 'folder' })
-  expect(r.toasts.at(-1)).toContain('Type the path')
+  expect(await ui.find({ key: 'repo' })).toBeUndefined()
+  const logs = () => r.asked.filter(a => a.startsWith('log')).length
+  const before = logs()
+  await ui.press({ key: 'refresh' })
+  expect(r.asked.some(a => a.startsWith('fetch'))).toBe(true)
+  // Read again even where nothing seems to have moved: that is what was asked.
+  expect(logs()).toBe(before + 1)
   await ui.unmount()
 })
 
@@ -443,7 +497,7 @@ test('it speaks English, or French when set to, in every session', async ($, on)
   await ui.select({ key: 'set:language', value: 'fr' })
   expect(await ui.find({ type: 'Text', text: 'Réglages' })).toBeDefined()
   expect(r.stored.get('settings')).toMatchObject({ language: 'fr' })
-  await ui.press({ key: 'done' })
+  await ui.press({ key: 'close' })
   expect(await ui.find({ type: 'Text', text: 'Toutes les branches' })).toBeDefined()
 
   // Changed from another session.
@@ -466,12 +520,12 @@ test('settings reach git and the drawing, and go back to their defaults', async 
   const log = r.asked.findLast(a => a.startsWith('log')) ?? ''
   expect(log).toContain('--topo-order')
   expect(log.includes('--remotes') || log.includes('--branches')).toBe(false)
-  await ui.press({ key: 'done' })
+  await ui.press({ key: 'close' })
   expect(await ui.find({ key: 'row:worktree' })).toBeUndefined()
 
   await ui.press({ key: 'settings' })
   await ui.press({ key: 'reset' })
-  await ui.press({ key: 'done' })
+  await ui.press({ key: 'close' })
   expect(await ui.find({ key: 'row:worktree' })).toBeDefined()
   expect(r.asked.findLast(a => a.startsWith('log'))).toContain('--remotes')
   await ui.unmount()
