@@ -261,6 +261,43 @@ test('it opens by itself only where the settings say so', async ($, on) => {
   expect(r.asked.some(a => a.startsWith('status'))).toBe(false)
 })
 
+// The desktop app starts a session ahead, in an empty folder of its own, and
+// moves it to the project at the first message. The session starts only once.
+test('it opens by itself once a session started ahead is given its repo', async ($, on) => {
+  const { r, clock } = repo(on, { cwd: '/notes' })
+  await $.session.start({ ...start, cwd: '/notes' })
+  await clock.settle()
+  await clock.advance(60_000)
+  expect(r.opened).toEqual([])
+  // Waiting is cheap: the same folder is seldom asked about again.
+  expect(r.asked.length).toBeLessThan(8)
+
+  r.cwd = '/code/app'
+  await clock.advance(1_000)
+  expect(r.opened).toEqual(['commit-graph'])
+})
+
+test('it opens by itself when the folder becomes a repo', async ($, on) => {
+  const { r, clock } = repo(on, { root: null })
+  await $.session.start(start)
+  await clock.settle()
+  expect(r.opened).toEqual([])
+  r.root = '/code/app'
+  await clock.advance(10_000)
+  expect(r.opened).toEqual(['commit-graph'])
+})
+
+test('set not to, it stays closed in a session started ahead too', async ($, on) => {
+  const { r, clock } = repo(on, { cwd: '/notes' })
+  r.stored.set('settings', { autoOpen: false })
+  await $.session.start({ ...start, cwd: '/notes' })
+  await clock.settle()
+  r.cwd = '/code/app'
+  await clock.advance(20_000)
+  expect(r.opened).toEqual([])
+  expect(r.asked).toEqual([])
+})
+
 test('branches are a list in the pane, which a commit landing does not close', async ($, on) => {
   const branches = ['main', ...Array.from({ length: 40 }, (_, n) => `feat/${n}`), 'origin/fix/x']
   const { r, clock, line } = repo(on, { branches })
