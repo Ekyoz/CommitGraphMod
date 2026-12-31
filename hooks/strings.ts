@@ -177,7 +177,7 @@ const en: Strings = {
     dates: 'Dates',
     context: 'Lines around a change',
   },
-  hints: { autoOpen: 'Otherwise, type /commit-graph', autoFetch: 'Runs git fetch --all while the pane is open' },
+  hints: { autoOpen: 'Otherwise, type /commit-graph', autoFetch: 'Runs git fetch --all --prune while the pane is open' },
   options: {
     language: { en: 'English', fr: 'Français' },
     refresh: { 1: 'Every second', 2: 'Every 2 s', 5: 'Every 5 s', 15: 'Every 15 s' },
@@ -290,7 +290,7 @@ const fr: Strings = {
     dates: 'Dates',
     context: 'Lignes autour d’un changement',
   },
-  hints: { autoOpen: 'Sinon, tape /commit-graph', autoFetch: 'Lance git fetch --all tant que le panneau est ouvert' },
+  hints: { autoOpen: 'Sinon, tape /commit-graph', autoFetch: 'Lance git fetch --all --prune tant que le panneau est ouvert' },
   options: {
     language: { en: 'English', fr: 'Français' },
     refresh: { 1: 'Chaque seconde', 2: 'Toutes les 2 s', 5: 'Toutes les 5 s', 15: 'Toutes les 15 s' },

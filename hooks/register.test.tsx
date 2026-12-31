@@ -17,7 +17,7 @@ const PANE = {
 const hashOf = (n: number) => String(n).repeat(40)
 const HEAD = hashOf(3)
 
-type Repo = { root: string | null; cwd: string; branches: string[]; platform: 'macos' | 'windows'; copied: string[]; status: string; log: string[]; asked: string[]; toasts: string[]; opened: string[]; stored: Map<string, unknown>; isBroken: boolean }
+type Repo = { root: string | null; cwd: string; branches: string[]; deleted: string[]; platform: 'macos' | 'windows'; copied: string[]; status: string; log: string[]; asked: string[]; toasts: string[]; opened: string[]; stored: Map<string, unknown>; isBroken: boolean }
 
 /** The engine and git, as this mod sees them: a repo of three commits on `main`. */
 function repo(on: On, given: Partial<Repo> = {}) {
@@ -26,6 +26,7 @@ function repo(on: On, given: Partial<Repo> = {}) {
     root: '/code/app',
     cwd: '/code/app',
     branches: ['main'],
+    deleted: [],
     platform: 'macos',
     copied: [],
     status: `# branch.oid ${HEAD}\0# branch.head main\0`,
@@ -76,6 +77,11 @@ function repo(on: On, given: Partial<Repo> = {}) {
     const out = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: exitCode ? 'fatal: broken' : '', isStdoutTruncated: false, isStderrTruncated: false } })
     const root = e.init?.cwd === '/code/other' ? '/code/other' : e.init?.cwd === '/notes' ? null : r.root
     if (args[0] === 'rev-parse') return !root ? out('', 128) : args[1] === '--show-toplevel' ? out(`${root}\n`) : out(`${root}/.git\n`)
+    if (args[0] === 'fetch') {
+      // As git does: a branch gone from the remote stays here until pruned.
+      if (args.includes('--prune')) r.branches = r.branches.filter(b => !r.deleted.includes(b))
+      return out('')
+    }
     if (args[0] === 'remote') return out('git@github.com:me/app.git\n')
     if (args[0] === 'status') return out(r.status, r.isBroken ? 128 : 0)
     if (args.some(a => a.startsWith('--author='))) return out('')
@@ -484,6 +490,22 @@ test('the header refreshes, remotes included, and offers no other repo', async (
   expect(r.asked.some(a => a.startsWith('fetch'))).toBe(true)
   // Read again even where nothing seems to have moved: that is what was asked.
   expect(logs()).toBe(before + 1)
+  await ui.unmount()
+})
+
+test('a refresh drops the branches deleted on the remote, never the local ones', async ($, on) => {
+  const { clock } = repo(on, { branches: ['main', 'mine', 'origin/main', 'origin/mine', 'origin/done'], deleted: ['origin/mine', 'origin/done'] })
+  await $.session.start(start)
+  await clock.settle()
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'branches' })
+  await ui.press({ key: 'branch:refs/remotes/origin/done' })
+  await ui.press({ key: 'refresh' })
+  // The one that was looked at is gone: all of them are shown again.
+  expect(await ui.find({ type: 'Text', text: 'All branches' })).toBeDefined()
+  await ui.press({ key: 'branches' })
+  for (const gone of ['origin/done', 'origin/mine']) expect(await ui.find({ key: `branch:refs/remotes/${gone}` })).toBeUndefined()
+  for (const kept of ['heads/main', 'heads/mine', 'remotes/origin/main']) expect(await ui.find({ key: `branch:refs/${kept}` })).toBeDefined()
   await ui.unmount()
 })
 

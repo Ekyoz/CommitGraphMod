@@ -286,7 +286,8 @@ export async function searchCommits($: EngineInterface, root: string, query: str
   return [...found.values()].sort((a, b) => b.at - a.at).slice(0, FOUND_MAX)
 }
 
+/** Pruned, or the branches deleted on a remote would stay in the graph. The local ones are never touched. */
 export async function fetchAll($: EngineInterface, root: string): Promise<string | null> {
-  const ran = await git($, root, ['fetch', '--all', '--quiet'], 120_000)
+  const ran = await git($, root, ['fetch', '--all', '--prune', '--quiet'], 120_000)
   return ran.code === 0 ? null : (ran.err.trim().split('\n').pop() ?? 'git fetch failed')
 }
