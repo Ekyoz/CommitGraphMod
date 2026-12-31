@@ -56,6 +56,22 @@ Only the fetch above, and the actions of a branch, each started by a press. Noth
 - The branch in use, here or in another worktree, cannot be deleted. Nor can the main branch of a remote, when git knows which one it is.
 - Switching waits until Claude is done in this session. It is refused if it would leave behind commits made on no branch, or overwrite uncommitted changes.
 
+## What it runs, reads and sends
+
+It starts two programs, and no other:
+
+- `git`, in the repo of the session's folder. To show the repo: `status`, `for-each-ref`, `log`, `show`, `diff`, `diff-tree`, `rev-parse`, `rev-list`, `remote` and `check-ref-format`. When you press a button for it: `fetch`, `ls-remote`, `branch`, `switch` and `push`. A fetch also runs on a timer, if you set one.
+- `open` on macOS or `xdg-open` on Linux, with the web address of a commit, when you press the button that opens it there.
+
+What it does with your data:
+
+- **Reads:** what git says of the repo. That includes the names and emails of the authors; an email only picks the color of an avatar.
+- **Keeps:** your settings and, for the automatic fetch, the folder of each repo with the time of its last fetch. Both stay on this computer.
+- **Sends:** nothing of its own, and it has no server. Git talks to the remotes that the repo already has: to fetch, to ask whether a branch is still there before a delete, and to delete a remote branch or bring it back. A commit added to the prompt goes to Claude when you send the prompt.
+- **Passwords and keys:** it reads none. Git signs in the way you have set it up. Where it would ask for a password, it fails instead.
+
+It listens to two events of its own pane and passes them on unchanged: closing, so that a pane you closed does not come back by itself, and scrolling, to draw the rows near the screen and load older commits.
+
 ## Settings
 
 The button at the top right. They hold for every session.
@@ -87,7 +103,7 @@ Only the rows near the screen are drawn, so a long history scrolls like a short 
 | `hooks/screens.tsx` | the header, the branch list, the settings |
 | `hooks/settings.ts`, `hooks/strings.ts` | the settings, and every word in both languages |
 
-`claude plugin test <folder>` runs the tests. Nothing leaves the machine except what a refresh or the delete of a branch asks of the repo's own remotes.
+`claude plugin test <folder>` runs the tests.
 
 ## License
 
