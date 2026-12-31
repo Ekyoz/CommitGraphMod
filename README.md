@@ -4,6 +4,10 @@ A pane for Claude Code desktop that draws the commit graph of a git repo and kee
 
 It shows the repo of the session's folder, and follows when the session moves to another one. `/commit-graph` opens it; it also opens by itself in a git repo, unless the settings say otherwise. Outside a repo it shows nothing.
 
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/graph-dark.png"><img src="docs/graph-light.png" width="560" alt="The pane: colored lines for the branches, their names on the commits, authors and dates"></picture>
+</p>
+
 ## Install
 
 In the desktop app: click + next to the prompt box, then Plugins, Add marketplace with `Ekyoz/CommitGraphMod`, then Add plugin.
@@ -27,6 +31,10 @@ claude plugin install commit-graph --marketplace Ekyoz/CommitGraphMod
 - New commits within about two seconds, with a short pulse where they land.
 
 ## What it does
+
+| An open commit | The actions of a branch |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/commit-dark.png"><img src="docs/commit-light.png" width="400" alt="An open commit: its title, author, message, and files with the lines added and removed"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/branches-dark.png"><img src="docs/branches-light.png" width="400" alt="The list of branches, with the menu of one: switch, new branch, rename, copy name, delete"></picture> |
 
 - Press a commit: its full title, who made it and when, its branches, its message, and its files by folder with line counts. Small buttons copy the hash, add it to the prompt, or open it on GitHub, GitLab or Bitbucket.
 - Press a file: its diff, in a pane of its own.
