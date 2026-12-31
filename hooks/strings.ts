@@ -13,19 +13,17 @@ export type Strings = {
   title: string
   commandHint: string
   openedRepo: (name: string) => string
-  openedEmpty: string
   terminal: string
   loading: string
   noRepo: string
 
-  repoButton: (name: string) => string
   goToHead: string
+  refresh: string
+  refreshing: string
+  close: string
   detached: (hash: string) => string
-  fetch: string
-  fetching: string
   settingsButton: string
   search: string
-  done: string
 
   allBranches: string
   branchButton: (name: string) => string
@@ -34,17 +32,6 @@ export type Strings = {
   remote: string
   noBranch: string
   moreBranches: (n: number) => string
-
-  repoTitle: string
-  repoFollows: string
-  repoPicked: string
-  chooseFolder: string
-  chooseFolderPrompt: string
-  followSession: string
-  path: string
-  open: string
-  notRepo: (path: string) => string
-  noFolderDialog: string
 
   uncommitted: string
   staged: string
@@ -60,6 +47,7 @@ export type Strings = {
   copyHash: string
   copied: (hash: string) => string
   notCopied: string
+  linkCopied: string
   addToPrompt: string
   mention: (hash: string, subject: string) => string
   openOn: (host: string | null) => string
@@ -104,19 +92,17 @@ const en: Strings = {
   title: 'Commits',
   commandHint: 'Open the commit graph of the repository',
   openedRepo: name => `Opened the commit graph of ${name}.`,
-  openedEmpty: 'Opened the commit graph. This folder is not a git repository.',
   terminal: 'The commit graph draws in the desktop app.',
   loading: 'Reading the repository…',
   noRepo: 'This folder is not a git repository.',
 
-  repoButton: name => `Repository ${name}, change`,
   goToHead: 'Go to HEAD',
+  refresh: 'Refresh',
+  refreshing: 'Refreshing…',
+  close: 'Close settings',
   detached: hash => `detached at ${hash}`,
-  fetch: 'Fetch',
-  fetching: 'Fetching…',
   settingsButton: 'Settings',
   search: 'Search commits',
-  done: 'Done',
 
   allBranches: 'All branches',
   branchButton: name => `Showing ${name}, change`,
@@ -125,17 +111,6 @@ const en: Strings = {
   remote: 'Remote',
   noBranch: 'No branch matches.',
   moreBranches: n => `${n} more. Type to narrow the list.`,
-
-  repoTitle: 'Repository',
-  repoFollows: 'Follows the folder of this session.',
-  repoPicked: 'Chosen by hand, for this session.',
-  chooseFolder: 'Choose a folder…',
-  chooseFolderPrompt: 'Choose a git repository',
-  followSession: 'Use the session folder',
-  path: '/path/to/a/repository',
-  open: 'Open',
-  notRepo: path => `No git repository in ${path}`,
-  noFolderDialog: 'No folder dialog here. Type the path instead.',
 
   uncommitted: 'Uncommitted changes',
   staged: 'staged',
@@ -151,6 +126,7 @@ const en: Strings = {
   copyHash: 'Copy hash',
   copied: hash => `Copied ${hash}`,
   notCopied: 'Could not copy here',
+  linkCopied: 'Link copied',
   addToPrompt: 'Add to prompt',
   mention: (hash, subject) => `commit ${hash} ("${subject}") `,
   openOn: host => (host ? `Open on ${host}` : 'Open online'),
@@ -205,7 +181,7 @@ const en: Strings = {
   options: {
     language: { en: 'English', fr: 'Français' },
     refresh: { 1: 'Every second', 2: 'Every 2 s', 5: 'Every 5 s', 15: 'Every 15 s' },
-    autoFetch: { off: 'When pressed', 5: 'Every 5 min', 15: 'Every 15 min', 60: 'Every hour' },
+    autoFetch: { off: 'By hand', 5: 'Every 5 min', 15: 'Every 15 min', 60: 'Every hour' },
     view: { all: 'All branches', head: 'HEAD' },
     order: { date: 'By date', topo: 'Branch by branch' },
     rowHeight: { compact: 'Compact', normal: 'Normal', roomy: 'Roomy' },
@@ -229,19 +205,17 @@ const fr: Strings = {
   title: 'Commits',
   commandHint: 'Ouvrir le graphe des commits du dépôt',
   openedRepo: name => `Graphe des commits de ${name} ouvert.`,
-  openedEmpty: 'Graphe des commits ouvert. Ce dossier n’est pas un dépôt git.',
   terminal: 'Le graphe des commits se dessine dans l’app de bureau.',
   loading: 'Lecture du dépôt…',
   noRepo: 'Ce dossier n’est pas un dépôt git.',
 
-  repoButton: name => `Dépôt ${name}, changer`,
   goToHead: 'Aller à HEAD',
+  refresh: 'Actualiser',
+  refreshing: 'Actualisation…',
+  close: 'Fermer les réglages',
   detached: hash => `détaché sur ${hash}`,
-  fetch: 'Fetch',
-  fetching: 'Fetch…',
   settingsButton: 'Réglages',
   search: 'Chercher un commit',
-  done: 'Terminé',
 
   allBranches: 'Toutes les branches',
   branchButton: name => `Affiche ${name}, changer`,
@@ -250,17 +224,6 @@ const fr: Strings = {
   remote: 'Distantes',
   noBranch: 'Aucune branche ne correspond.',
   moreBranches: n => `Encore ${n}. Tape un nom pour réduire la liste.`,
-
-  repoTitle: 'Dépôt',
-  repoFollows: 'Suit le dossier de cette session.',
-  repoPicked: 'Choisi à la main, pour cette session.',
-  chooseFolder: 'Choisir un dossier…',
-  chooseFolderPrompt: 'Choisis un dépôt git',
-  followSession: 'Reprendre le dossier de la session',
-  path: '/chemin/vers/un/dépôt',
-  open: 'Ouvrir',
-  notRepo: path => `Pas de dépôt git dans ${path}`,
-  noFolderDialog: 'Pas de fenêtre de choix ici. Écris le chemin à la place.',
 
   uncommitted: 'Modifications en cours',
   staged: 'indexé',
@@ -276,6 +239,7 @@ const fr: Strings = {
   copyHash: 'Copier le hash',
   copied: hash => `${hash} copié`,
   notCopied: 'Copie impossible ici',
+  linkCopied: 'Lien copié',
   addToPrompt: 'Ajouter au prompt',
   mention: (hash, subject) => `le commit ${hash} (« ${subject} ») `,
   openOn: host => (host ? `Ouvrir sur ${host}` : 'Ouvrir en ligne'),
@@ -330,7 +294,7 @@ const fr: Strings = {
   options: {
     language: { en: 'English', fr: 'Français' },
     refresh: { 1: 'Chaque seconde', 2: 'Toutes les 2 s', 5: 'Toutes les 5 s', 15: 'Toutes les 15 s' },
-    autoFetch: { off: 'Au clic', 5: 'Toutes les 5 min', 15: 'Toutes les 15 min', 60: 'Chaque heure' },
+    autoFetch: { off: 'À la main', 5: 'Toutes les 5 min', 15: 'Toutes les 15 min', 60: 'Chaque heure' },
     view: { all: 'Toutes les branches', head: 'HEAD' },
     order: { date: 'Par date', topo: 'Branche par branche' },
     rowHeight: { compact: 'Compacte', normal: 'Normale', roomy: 'Aérée' },

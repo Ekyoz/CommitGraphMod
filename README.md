@@ -2,7 +2,7 @@
 
 A pane for Claude Code desktop that draws the commit graph of a git repo and keeps it live, the way an IDE does. In English or French.
 
-It shows the repo of the session's folder, and follows when the session moves to another one. `/commit-graph` opens it; it also opens by itself in a git repo, unless the settings say otherwise.
+It shows the repo of the session's folder, and follows when the session moves to another one. `/commit-graph` opens it; it also opens by itself in a git repo, unless the settings say otherwise. Outside a repo it shows nothing.
 
 ## Install
 
@@ -28,14 +28,13 @@ claude plugin install commit-graph --marketplace Ekyoz/CommitGraphMod
 
 ## What it does
 
-- Press a commit: its message, its files with line counts, copy the hash, add it to the prompt, open it on GitHub, GitLab or Bitbucket.
+- Press a commit: its message and its files with line counts, and buttons to copy the hash, add it to the prompt, or open it on GitHub, GitLab or Bitbucket.
 - Press a file: its diff, in a pane of its own.
 - Press the branch chip: go to HEAD, the commit you are on.
 - Press the branch menu: all branches, HEAD, or one branch, with a filter to type in.
-- Press the repo's name: choose another folder for this session, or go back to the session's own. The folder dialog is there on macOS; elsewhere, type the path.
 - Scroll down: older commits load as you go, up to the 5,000 most recent.
 - Search the whole history by message, author or hash.
-- `Fetch` runs `git fetch --all`. It is the only command that writes to the repo, and it runs when pressed, or on a timer if you set one.
+- The refresh button runs `git fetch --all` and reads the repo again. That fetch is the only command that writes to the repo; it runs when pressed, or on a timer if you set one.
 
 ## Settings
 
@@ -61,10 +60,11 @@ Only the rows near the screen are drawn, so a long history scrolls like a short 
 | `hooks/layout.ts` | lanes and links, pure |
 | `hooks/svg.ts` | the drawings |
 | `hooks/view.tsx` | the graph |
-| `hooks/screens.tsx` | the header, the branch list, the repo and settings screens |
+| `hooks/reveal.ts` | bringing a commit to the middle of the pane |
+| `hooks/screens.tsx` | the header, the branch list, the settings |
 | `hooks/settings.ts`, `hooks/strings.ts` | the settings, and every word in both languages |
 
-`claude plugin test <folder>` runs the tests. Nothing leaves the machine except what `Fetch` asks of the repo's own remotes.
+`claude plugin test <folder>` runs the tests. Nothing leaves the machine except what the refresh button asks of the repo's own remotes.
 
 ## License
 

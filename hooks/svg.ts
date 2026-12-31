@@ -168,17 +168,23 @@ const ICONS = {
   branch: 'M5 4.6v6.8M5 4.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2M5 14.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2M11.5 6.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2M11.5 6.6c0 2.6-6.5 1.6-6.5 4.8',
   cloud: 'M4.6 12.5a3.1 3.1 0 0 1-.3-6.2 4 4 0 0 1 7.6 1 2.6 2.6 0 0 1-.4 5.2z',
   tag: 'M2 2.8v4.6l6.3 6.3a1.2 1.2 0 0 0 1.7 0l3.7-3.7a1.2 1.2 0 0 0 0-1.7L7.4 2H2.8a.8.8 0 0 0-.8.8M5 5h.01',
-  repo: 'M3 12.6V3.4A1.4 1.4 0 0 1 4.4 2H13v12H4.4A1.4 1.4 0 0 1 3 12.6m0 0a1.4 1.4 0 0 1 1.4-1.4H13',
-  folder: 'M2 12V4a1 1 0 0 1 1-1h3.2l1.6 2H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1',
   sliders: 'M2 5h6M11.6 5H14M2 11h2.4M8 11h6M9.8 3.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6M6.2 9.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6',
   chevron: 'M4.5 6.5 8 10l3.5-3.5',
   check: 'M3.5 8.5 6.6 11.5 12.5 5',
+  refresh: 'M13 8a5 5 0 1 1-1.5-3.6M13.2 2.2v2.9h-2.9',
+  close: 'M4 4l8 8M12 4l-8 8',
+  copy: 'M6.8 5.6h5.6a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H6.8a1 1 0 0 1-1-1V6.6a1 1 0 0 1 1-1M3.6 10.4a1 1 0 0 1-1-1V3.6a1 1 0 0 1 1-1h5.8a1 1 0 0 1 1 1',
+  prompt: 'M3.6 2.6h8.8a1.2 1.2 0 0 1 1.2 1.2v6a1.2 1.2 0 0 1-1.2 1.2H7.6l-3 2.6V11h-1a1.2 1.2 0 0 1-1.2-1.2v-6a1.2 1.2 0 0 1 1.2-1.2M8 4.9v3.8M6.1 6.8h3.8',
+  web: 'M9.4 2.8h3.8v3.8M13 3 7.4 8.6M11.6 9.4v2.8a1 1 0 0 1-1 1H3.8a1 1 0 0 1-1-1V5.4a1 1 0 0 1 1-1h2.8',
   all: 'M4 2v12M4 5.5c0 3 7.5 1.5 7.5 5V14M8 2v3.5',
 } as const
 export type IconName = keyof typeof ICONS
 
-export const icon = (name: IconName, color = 'currentColor'): string =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="${ICONS[name]}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round"/></svg>`
+const TURN =
+  '<style>@media (prefers-reduced-motion:no-preference){path{transform-origin:8px 8px;animation:t 1s linear infinite}}@keyframes t{to{transform:rotate(360deg)}}</style>'
+
+export const icon = (name: IconName, color = 'currentColor', isTurning = false): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">${isTurning ? TURN : ''}<path d="${ICONS[name]}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round"/></svg>`
 
 const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 

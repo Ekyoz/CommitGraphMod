@@ -4,8 +4,8 @@ import type { Elements, RenderElement } from 'claude-code'
 import type { Commit, Detail, DiffView, FileChange, Found, Ref, Snapshot } from '../types'
 import { MOST } from './git'
 import { type Layout, layoutOf, SETTLED, WORKTREE } from './layout'
-import { chip, held, hit, type Kit, spacer } from './parts'
-import { branchList, header, type HeaderActs, type HeaderModel, repoScreen } from './screens'
+import { chip, held, hit, type Kit, spacer, type Tool, tools } from './parts'
+import { branchList, header, type HeaderActs, type HeaderModel } from './screens'
 import { ROW_PX } from './settings'
 import type { Strings } from './strings'
 import { avatar, colorOf, type Geometry, graphTiles, lanesWidth, LOT, lotsNear, type Node, SUBROW, TAG_COLOR, topsOf } from './svg'
@@ -22,17 +22,22 @@ export type Model = Omit<HeaderModel, 'found'> & {
   thrift: number
 }
 
+export type Surface = Parameters<Parameters<Elements['desktop']['Button']>[0]['onPress']>[0]['surface']
+
 export type Acts = HeaderActs & {
   select: (hash: string) => Promise<unknown>
   openDiff: (commit: Commit | null, file: FileChange) => Promise<unknown>
-  copy: (commit: Commit, surface: Parameters<Parameters<Elements['desktop']['Button']>[0]['onPress']>[0]['surface']) => Promise<unknown>
+  copy: (commit: Commit, surface: Surface) => Promise<unknown>
   mention: (commit: Commit) => Promise<unknown>
+  openWeb: (url: string, surface: Surface) => Promise<unknown>
 }
 
 /** Files listed under an open row, by thrift. */
 const FILES_MAX = [40, 24, 12]
 const BODY_MAX = 14
-const ACTIONS = 34
+const ACTIONS = 48
+/** What a button of the app takes across, its gap included, in cells. */
+const BUTTON_COLUMNS = 5.8
 /** About what one column of the pane measures, to share its width between graph and text. */
 const COLUMN_PX = 7.8
 /** About what the header takes above the rows. */
@@ -46,17 +51,16 @@ const FILE_COLOR: Record<string, string> = { A: 'success', '?': 'success', D: 'e
 export function draw(kit: Kit, m: Model, acts: Acts): RenderElement {
   const { Box, Text } = kit
   const s = m.snapshot
+  // Outside a repo there is nothing to say, and the pane is on its way out.
+  if (!s) return <Box>{m.watch.error ? <Text color="error">{m.watch.error}</Text> : m.watch.isLoaded ? null : <Text dimColor>{m.t.loading}</Text>}</Box>
   const body = () => {
-    if (m.screen === 'repo') return repoScreen(kit, { ...m, found: '' }, acts)
-    if (!s) return m.watch.isLoaded && !m.watch.error ? repoScreen(kit, { ...m, found: '' }, acts) : null
     if (m.screen === 'branches') return branchList(kit, { ...m, found: '' }, s, acts)
     return m.found ? foundList(kit, m, s, m.found, acts) : graph(kit, m, s, acts)
   }
   return (
     <Box flexDirection="column" gap="sm">
-      {header(kit, { ...m, found: m.found?.query ?? '' }, acts)}
+      {header(kit, { ...m, found: m.found?.query ?? '' }, s, acts)}
       {m.watch.error ? <Text color="error">{m.watch.error}</Text> : null}
-      {!s && !m.watch.error && !m.watch.isLoaded ? <Text dimColor>{m.t.loading}</Text> : null}
       {body()}
     </Box>
   )
@@ -189,7 +193,7 @@ const hostOf = (web: string): string | null => (/github/.test(web) ? 'GitHub' : 
 
 /** What opens under a row: lines of known heights, so the graph beside them keeps running. */
 function opened(kit: Kit, m: Model, commit: Commit | null, web: string | null, lanes: number, acts: Acts): Opened {
-  const { Box, Button, Link, Text } = kit
+  const { Box, Text } = kit
   const { t } = m
   const detail = m.detail?.hash === (commit?.hash ?? WORKTREE) ? m.detail : null
   const files = detail?.files ?? []
@@ -207,11 +211,26 @@ function opened(kit: Kit, m: Model, commit: Commit | null, web: string | null, l
 
   if (commit) {
     const isSame = !detail?.committer || detail.committer === commit.author || detail.committer === 'GitHub'
+    const actions: Tool[] = [
+      { key: 'copy', name: 'copy', label: t.copyHash, press: press => acts.copy(commit, press.surface) },
+      { key: 'mention', name: 'prompt', label: t.addToPrompt, press: () => acts.mention(commit) },
+    ]
+    if (web) actions.push({ key: 'web', name: 'web', label: t.openOn(hostOf(web)), press: press => acts.openWeb(`${web}/commit/${commit.hash}`, press.surface) })
     line(
-      <Text size="caption" dimColor wrap="truncate-end">
-        {commit.author}, {fullDate(commit.at, t)}
-        {isSame ? '' : t.committedBy(detail?.committer ?? '')}
-      </Text>,
+      [
+        <Box flexGrow={1} flexShrink={1} overflow="hidden">
+          <Text size="caption" dimColor wrap="truncate-end">
+            {commit.author}, {fullDate(commit.at, t)}
+            {isSame ? '' : t.committedBy(detail?.committer ?? '')}
+          </Text>
+        </Box>,
+        // In the flow, the app would keep room around its buttons, and the graph beside would run short of it.
+        <Box flexShrink={0} width={actions.length * BUTTON_COLUMNS} />,
+        <Box position="absolute" top={0} bottom={0} right={0.7} alignItems="center">
+          {tools(kit, actions, true)}
+        </Box>,
+      ],
+      ACTIONS,
     )
     if (detail?.body) {
       const room = Math.max(24, Math.floor((m.columns * COLUMN_PX - lanes) / LETTER_PX))
@@ -227,18 +246,6 @@ function opened(kit: Kit, m: Model, commit: Commit | null, web: string | null, l
       }
       line(null, 4)
     }
-    line(
-      [
-        <Button key="copy" plain onPress={press => acts.copy(commit, press.surface)}>
-          {t.copyHash}
-        </Button>,
-        <Button key="mention" plain onPress={() => acts.mention(commit)}>
-          {t.addToPrompt}
-        </Button>,
-        web ? <Link href={`${web}/commit/${commit.hash}`}>{t.openOn(hostOf(web))}</Link> : null,
-      ],
-      ACTIONS,
-    )
   }
   const added = files.reduce((n, f) => n + (f.added ?? 0), 0)
   const removed = files.reduce((n, f) => n + (f.removed ?? 0), 0)
@@ -431,7 +438,7 @@ function foundList(kit: Kit, m: Model, s: Snapshot, found: Found, acts: Acts) {
 export function glance(kit: Kit, m: Pick<Model, 'snapshot' | 'watch' | 'settings' | 't' | 'now'>): RenderElement {
   const { Box, Text } = kit
   const { snapshot: s, t } = m
-  if (!s) return <Text dimColor>{m.watch.error ?? t.noRepo}</Text>
+  if (!s) return <Box>{m.watch.error ? <Text dimColor>{m.watch.error}</Text> : null}</Box>
   const last = s.commits[0]
   return (
     <Box flexDirection="column" gap="xs">

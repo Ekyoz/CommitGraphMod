@@ -57,16 +57,12 @@ export type Snapshot = {
 }
 
 export type Watch = {
-  /** The repo the person picked; null follows the session. */
-  picked: string | null
   /** `all`, `head`, or a branch's full name; null is what the settings say. */
   filter: string | null
   /** How many times older commits were loaded: they add up under the first ones. */
   page: number
   error: string | null
   isLoaded: boolean
-  /** The session's folder, while there is no repo in it. */
-  folder?: string
 }
 
 export type Detail = {
@@ -94,7 +90,7 @@ export type DiffView = {
 }
 
 /** What the pane shows under its header. */
-export type Screen = 'graph' | 'branches' | 'repo' | 'settings'
+export type Screen = 'graph' | 'branches' | 'settings'
 
 export type GraphSettings = {
   language: 'en' | 'fr'
