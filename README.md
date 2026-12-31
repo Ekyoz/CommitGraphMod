@@ -31,10 +31,22 @@ claude plugin install commit-graph --marketplace Ekyoz/CommitGraphMod
 - Press a commit: its message and its files with line counts, and buttons to copy the hash, add it to the prompt, or open it on GitHub, GitLab or Bitbucket.
 - Press a file: its diff, in a pane of its own.
 - Press the branch chip: go to HEAD, the commit you are on.
-- Press the branch menu: all branches, HEAD, or one branch, with a filter to type in.
+- Press the branch menu: all branches, HEAD, or one branch, with a filter to type in. It opens over the graph, and a press beside it closes it.
+- Press `…` on a branch for a menu: switch to it, start a new branch from it, rename it, delete it or copy its name. On a remote branch: get it locally, or delete it on the remote.
+- Clean up in one go the local branches whose remote branch was deleted. A crossed-out cloud marks them.
 - Scroll down: older commits load as you go, up to the 5,000 most recent.
 - Search the whole history by message, author or hash.
-- The refresh button runs `git fetch --all --prune` and reads the repo again: branches deleted on the remote go, local ones stay. That fetch is the only command that writes to the repo; it runs when pressed, or on a timer if you set one.
+- The refresh button runs `git fetch --all --prune` and reads the repo again: branches deleted on the remote go, local ones stay. It runs when pressed, or on a timer if you set one.
+
+## What changes the repo
+
+Only the fetch above, and the actions of a branch, each started by a press. Nothing is forced:
+
+- A delete always asks. If commits would be left on no other branch or tag, it says how many and asks again. Afterwards the hash stays in the list, next to a button that makes the branch again.
+- What is known here of the remote may be old, so before counting on its copy of a branch, it is asked with `git ls-remote`.
+- A branch that moved since the question is kept. On the remote, `--force-with-lease` checks the same.
+- The branch in use, here or in another worktree, cannot be deleted. Nor can the main branch of a remote, when git knows which one it is.
+- Switching waits until Claude is done in this session. It is refused if it would leave behind commits made on no branch, or overwrite uncommitted changes.
 
 ## Settings
 
@@ -56,7 +68,9 @@ Only the rows near the screen are drawn, so a long history scrolls like a short 
 | File | Holds |
 | --- | --- |
 | `hooks/register.tsx` | hooks, state, timer |
-| `hooks/git.ts` | git calls and parsing |
+| `hooks/git.ts` | what git is asked to show, and parsing |
+| `hooks/branches.ts` | the git commands that change branches |
+| `hooks/branch-acts.ts`, `hooks/branch-menu.tsx` | the actions of a branch: what they do, how they look |
 | `hooks/layout.ts` | lanes and links, pure |
 | `hooks/svg.ts` | the drawings |
 | `hooks/view.tsx` | the graph |
@@ -64,7 +78,7 @@ Only the rows near the screen are drawn, so a long history scrolls like a short 
 | `hooks/screens.tsx` | the header, the branch list, the settings |
 | `hooks/settings.ts`, `hooks/strings.ts` | the settings, and every word in both languages |
 
-`claude plugin test <folder>` runs the tests. Nothing leaves the machine except what the refresh button asks of the repo's own remotes.
+`claude plugin test <folder>` runs the tests. Nothing leaves the machine except what a refresh or the delete of a branch asks of the repo's own remotes.
 
 ## License
 

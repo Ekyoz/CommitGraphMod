@@ -54,8 +54,11 @@ export function draw(kit: Kit, m: Model, acts: Acts): RenderElement {
   // Outside a repo there is nothing to say, and the pane is on its way out.
   if (!s) return <Box>{m.watch.error ? <Text color="error">{m.watch.error}</Text> : m.watch.isLoaded ? null : <Text dimColor>{m.t.loading}</Text>}</Box>
   const body = () => {
-    if (m.screen === 'branches') return branchList(kit, { ...m, found: '' }, s, acts)
-    return m.found ? foundList(kit, m, s, m.found, acts) : graph(kit, m, s, acts)
+    const main = (does: Acts) => (m.found ? foundList(kit, m, s, m.found, does) : graph(kit, m, s, does))
+    if (m.screen !== 'branches') return main(acts)
+    // Around the branches, a press anywhere on the graph closes them. It goes first when there is too much to draw.
+    const closing: Acts = { ...acts, select: () => acts.show('graph'), openDiff: () => acts.show('graph') }
+    return branchList(kit, { ...m, found: '' }, m.near, s, acts, m.thrift === 0 ? main(closing) : null)
   }
   return (
     <Box flexDirection="column" gap="sm">

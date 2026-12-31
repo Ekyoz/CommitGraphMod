@@ -1,4 +1,4 @@
-// Everything asked of git. All of it reads, except `fetch`, which the person starts.
+// What git is asked to show the repo. All of it reads, except `fetch`, which the person starts.
 import type { EngineInterface } from 'claude-code'
 
 import type { Branch, Commit, Detail, DiffNote, DiffView, FileChange, Ref, GraphSettings, Snapshot } from '../types'
@@ -13,13 +13,14 @@ export const MOST = 5_000
 const DIFF_CHARS = 60_000
 const SEP = '\x1f'
 const LOG_FORMAT = ['%H', '%P', '%an', '%ae', '%ct', '%s'].join('%x1f')
-const REF_FORMAT = ['%(objectname)', '%(*objectname)', '%(refname)', '%(symref)'].join('%1f')
+const REF_FIELDS = ['objectname', '*objectname', 'refname', 'symref', 'upstream', 'worktreepath', 'upstream:remotename', 'upstream:remoteref']
+const REF_FORMAT = REF_FIELDS.map(field => `%(${field})`).join('%1f')
 
 export class GitError extends Error {}
 
 type Ran = { code: number; out: string; err: string }
 
-async function git($: EngineInterface, cwd: string, args: string[], timeoutMs = 15_000): Promise<Ran> {
+export async function git($: EngineInterface, cwd: string, args: string[], timeoutMs = 15_000): Promise<Ran> {
   // Without optional locks a status here never makes a commit there wait for `index.lock`.
   const ran = await $.process
     .run(['git', '--no-optional-locks', '-c', 'core.quotepath=off', ...args], {
@@ -34,7 +35,7 @@ async function git($: EngineInterface, cwd: string, args: string[], timeoutMs = 
   return { code: ran.exitCode, out: ran.stdout, err: ran.stderr }
 }
 
-async function read($: EngineInterface, cwd: string, args: string[]): Promise<string> {
+export async function read($: EngineInterface, cwd: string, args: string[]): Promise<string> {
   const ran = await git($, cwd, args)
   if (ran.code !== 0) throw new GitError(ran.err.trim().split('\n')[0] || `git ${args[0]} failed`)
   return ran.out
@@ -93,14 +94,29 @@ export function parseLog(out: string): Commit[] {
 export function parseRefs(out: string, current: string | null): { refs: Record<string, Ref[]>; branches: Snapshot['branches'] } {
   const refs: Record<string, Ref[]> = {}
   const branches: Snapshot['branches'] = []
-  for (const line of out.split('\n')) {
-    const [oid = '', peeled = '', full = '', symref = ''] = line.split(SEP)
+  const lines = out.split('\n').map(line => line.split(SEP))
+  const isThere = new Set(lines.map(([, , full]) => full))
+  const defaults = new Set(lines.map(([, , , symref]) => symref).filter(Boolean))
+  for (const [oid = '', peeled = '', full = '', symref = '', upstream = '', worktree = '', remote = '', remoteRef = ''] of lines) {
     const match = /^refs\/(heads|remotes|tags)\/(.+)$/.exec(full)
     if (!match || symref) continue // origin/HEAD only repeats another ref
     const [, group, name = ''] = match
     const kind = group === 'tags' ? 'tag' : group === 'remotes' ? 'remote' : name === current ? 'head' : 'branch'
     ;(refs[peeled || oid] ??= []).push({ full, name, kind, synced: null })
-    if (kind !== 'tag') branches.push({ full, name, isRemote: kind === 'remote' })
+    if (kind === 'tag') continue
+    // `switch -c new origin/other` makes `new` follow `other`: only one of the same name is its own copy.
+    const copy = upstream && remote !== '.' && remoteRef === full ? upstream : null
+    branches.push({
+      full,
+      name,
+      isRemote: kind === 'remote',
+      oid,
+      upstream: copy,
+      // Cloned from an empty repo, a branch follows one that never was.
+      isGone: copy !== null && !isThere.has(copy) && lines.some(([, , other]) => other?.startsWith(`refs/remotes/${remote}/`)),
+      worktree: worktree || null,
+      isDefault: defaults.has(full),
+    })
   }
   const order = { head: 0, branch: 1, remote: 2, tag: 3 }
   for (const [oid, list] of Object.entries(refs)) {
