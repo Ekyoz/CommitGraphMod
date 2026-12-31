@@ -1,6 +1,6 @@
 {
   "name": "commit-graph",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Live commit graph of the session's repo in a pane, drawn in vector with native rows",
   "author": { "name": "Ekyoz", "url": "https://github.com/Ekyoz" },
   "homepage": "https://github.com/Ekyoz/CommitGraphMod",
