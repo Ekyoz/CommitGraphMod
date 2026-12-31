@@ -34,7 +34,7 @@ claude plugin install commit-graph --marketplace Ekyoz/CommitGraphMod
 - Press the branch menu: all branches, HEAD, or one branch, with a filter to type in.
 - Scroll down: older commits load as you go, up to the 5,000 most recent.
 - Search the whole history by message, author or hash.
-- The refresh button runs `git fetch --all` and reads the repo again. That fetch is the only command that writes to the repo; it runs when pressed, or on a timer if you set one.
+- The refresh button runs `git fetch --all --prune` and reads the repo again: branches deleted on the remote go, local ones stay. That fetch is the only command that writes to the repo; it runs when pressed, or on a timer if you set one.
 
 ## Settings
 
