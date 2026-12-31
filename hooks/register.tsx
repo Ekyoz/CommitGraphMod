@@ -15,6 +15,8 @@ const PANE = 'commit-graph'
 const DIFF_PANE = 'commit-graph-diff'
 /** The shortest wait a person can set; the settings say how many of these to let pass. */
 const TICK_MS = 1_000
+/** Between two looks at a folder that is no repo, for a pane waiting to open. */
+const WAIT_MS = 10_000
 /** Git works at most one part of the time in this many and one. */
 const REST = 4
 /** Long enough to see where a new commit landed. */
@@ -64,8 +66,10 @@ let restsUntil = 0
 let seen: { view: string; hashes: Set<string> } = { view: '', hashes: new Set() }
 let typed = 0
 let sessionRoot: { cwd: string; root: string | null } = { cwd: '', root: null }
-/** The pane was closed because the session left its repo: it comes back with one. */
-let isAway = false
+/** The pane has no repo to show, and opens by itself with one: the session left its repo, or started outside of one. */
+let isWaiting = false
+/** The folder last looked at while waiting. */
+let waitedIn = ''
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const words = async ($: EngineInterface): Promise<Strings> => stringsOf((await read($, settings)).language)
@@ -110,7 +114,7 @@ async function look($: EngineInterface, isForOlder: boolean): Promise<void> {
     await update($, snapshot, () => null)
     await update($, watch, w => ({ ...w, error: null, isLoaded: true }))
     if (await isOpen($)) {
-      isAway = true
+      isWaiting = true
       await $.ui.close({ id: PANE })
     }
     return
@@ -201,12 +205,15 @@ const isOpen = async ($: EngineInterface): Promise<boolean> => (await $.ui.panes
 async function poll($: EngineInterface): Promise<void> {
   if (isReading) return
   const isShown = await isOpen($)
-  if (!isShown && !isAway) return // closed: ask git nothing
+  if (!isShown && !isWaiting) return // closed: ask git nothing
   const start = await $.clock.now()
-  if (start < restsUntil) return
+  const cwd = await $.session.cwd()
+  const hasMoved = !isShown && cwd !== waitedIn
+  if (start < restsUntil && !hasMoved) return
   const { refresh: seconds, autoFetch } = await loadSettings($)
   if (!isShown) {
-    restsUntil = start + Number(seconds) * 1_000 - TICK_MS / 2
+    waitedIn = cwd
+    restsUntil = start + WAIT_MS - TICK_MS / 2
     if (!(await currentRoot($))) return
     await openPane($)
   }
@@ -373,7 +380,8 @@ function actsOf($: EngineInterface, t: Strings): Acts {
 }
 
 async function openPane($: EngineInterface): Promise<void> {
-  isAway = false
+  isWaiting = false
+  waitedIn = ''
   await $.ui.open({ id: PANE, title: (await words($)).title })
 }
 
@@ -382,17 +390,20 @@ export const register: Register = on => {
     const { autoOpen, language } = await loadSettings($)
     await update($, isFetching, () => false) // a fetch cut short by a reload never says it ended
     await $.command.register({ name: 'commit-graph', description: stringsOf(language).commandHint })
-    void (async () => {
-      const isWanted = autoOpen && !(await read($, isDismissed))
-      if (isWanted && (await rootOf($, e.cwd))) await openPane($)
-      await poll($)
-    })()
+    // The desktop app starts a session ahead, in an empty folder of its own, and
+    // moves it to the project at the first message, with no second start: the
+    // repo may well come later.
+    isWaiting = autoOpen && !(await read($, isDismissed)) && !(await isOpen($))
+    void poll($)
     $.clock.every(TICK_MS, () => poll($))
     return next(e)
   })
 
   on('ui.close', { id: PANE }, async ($, e, next) => {
-    if (e.origin.kind === 'person') await update($, isDismissed, () => true)
+    if (e.origin.kind === 'person') {
+      isWaiting = false
+      await update($, isDismissed, () => true)
+    }
     return next(e)
   })
 
