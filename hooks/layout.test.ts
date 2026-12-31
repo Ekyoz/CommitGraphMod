@@ -2,7 +2,6 @@ import { expect, test } from 'claude-code/testing'
 
 import { layoutOf, SETTLED, WORKTREE } from './layout'
 import { graphTiles, LOT, lotsNear, topsOf } from './svg'
-import { wrapLines } from './words'
 
 const c = (hash: string, ...parents: string[]) => ({ hash, parents })
 
@@ -81,6 +80,18 @@ test('pictures stay under what the app takes, and fill the height of the rows', 
   for (const tile of tiles) expect(tile.height <= 4096 && tile.source.length < 131_072).toBe(true)
   expect(tiles.reduce((n, t) => n + t.height, 0)).toBe(300 * 26 + 900)
   tiles.forEach((tile, k) => expect(tile.top).toBe(tops[k * LOT] ?? -1))
+
+  // An open row can be taller than one picture: more of them follow, with no gap.
+  const tall = topsOf(30, 26, { 4: 10_000 })
+  const slices = graphTiles(layoutOf(commits.slice(0, 30), '0'), { step: 14, tops: tall, row: 26, lines: 'curved', colors: 'vivid' }, commits.slice(0, 30).map(() => ({ kind: 'commit', isFresh: false }) as const), [0, 1])
+  expect(slices.map(s => s.lot)).toEqual([0, 0, 0, 1])
+  let y = 0
+  for (const s of slices) {
+    expect(s.top).toBe(y)
+    expect(s.height <= 4096).toBe(true)
+    y += s.height
+  }
+  expect(y).toBe(30 * 26 + 10_000)
 })
 
 test('what is near the screen, and the row to keep', () => {
@@ -89,9 +100,4 @@ test('what is near the screen, and the row to keep', () => {
   expect(lotsNear(tops, { from: -300, to: 100 }, 104)).toEqual([0, 5])
   expect(lotsNear(tops, { from: 0, to: 100 }, 3)).toEqual([0])
   expect(lotsNear(topsOf(0, 10, {}), { from: 0, to: 100 }, -1)).toEqual([])
-})
-
-test('a message is refilled to the width, its lists and trailers kept', () => {
-  expect(wrapLines('One line\nbroken early.\n\n- item\n- other\nRefs: 12', 40, 20)).toEqual(['One line broken early.', '', '- item', '- other', 'Refs: 12'])
-  expect(wrapLines('a b c d', 3, 20)).toEqual(['a b', 'c d'])
 })

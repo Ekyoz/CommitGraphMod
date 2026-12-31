@@ -28,7 +28,7 @@ claude plugin install commit-graph --marketplace Ekyoz/CommitGraphMod
 
 ## What it does
 
-- Press a commit: its message and its files with line counts, and buttons to copy the hash, add it to the prompt, or open it on GitHub, GitLab or Bitbucket.
+- Press a commit: its full title, who made it and when, its branches, its message, and its files by folder with line counts. Small buttons copy the hash, add it to the prompt, or open it on GitHub, GitLab or Bitbucket.
 - Press a file: its diff, in a pane of its own.
 - Press the branch chip: go to HEAD, the commit you are on.
 - Press the branch menu: all branches, HEAD, or one branch, with a filter to type in. It opens over the graph, and a press beside it closes it.
@@ -74,6 +74,7 @@ Only the rows near the screen are drawn, so a long history scrolls like a short 
 | `hooks/layout.ts` | lanes and links, pure |
 | `hooks/svg.ts` | the drawings |
 | `hooks/view.tsx` | the graph |
+| `hooks/commit.tsx`, `hooks/message.ts` | what opens under a commit, and its message in lines |
 | `hooks/reveal.ts` | bringing a commit to the middle of the pane |
 | `hooks/screens.tsx` | the header, the branch list, the settings |
 | `hooks/settings.ts`, `hooks/strings.ts` | the settings, and every word in both languages |
