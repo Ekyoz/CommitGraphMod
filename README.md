@@ -2,7 +2,7 @@
 
 A pane for Claude Code desktop that draws the commit graph of a git repo and keeps it live, the way an IDE does. In English or French.
 
-It shows the repo of the session's folder, and follows when the session moves to another one. `/commit-graph` opens it; it also opens by itself in a git repo, unless the settings say otherwise. Outside a repo it shows nothing.
+It shows the repo of the session's folder, and follows when the session moves to another one. It opens by itself in a git repo, unless the settings say otherwise. The `Commits` button under the text box opens and closes it, and `/commit-graph` opens it too. Outside a repo it shows nothing.
 
 ## Install
 
@@ -42,14 +42,14 @@ The button at the top right. They hold for every session.
 
 | Group | Settings |
 | --- | --- |
-| General | language, open by itself, how often to look for changes, automatic fetch (off by default) |
+| General | language, open by itself, button under the text box, how often to look for changes, automatic fetch (off by default) |
 | Graph | branches at start, order, row height, curved or straight lines, colors |
 | Shown on the graph | remote branches, tags, uncommitted changes, avatars, author, hash, dates |
 | Diff | lines around a change |
 
 ## How it works
 
-While the pane is open, it runs `git status` and `git for-each-ref` every two seconds, or as often as set, without taking git's optional locks. It reads the log again only when one of the two changed. A slow repo is read less often.
+While the pane is open, it runs `git status` and `git for-each-ref` every two seconds, or as often as set, without taking git's optional locks. It reads the log again only when one of the two changed. A slow repo is read less often. While the pane is closed, it only checks whether the session's folder is a repo, for the button.
 
 Only the rows near the screen are drawn, so a long history scrolls like a short one.
 

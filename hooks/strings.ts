@@ -161,6 +161,7 @@ const en: Strings = {
   labels: {
     language: 'Language',
     autoOpen: 'Open by itself in a git repository',
+    promptButton: 'Button under the text box',
     refresh: 'Look for changes',
     autoFetch: 'Fetch remotes',
     view: 'Branches at start',
@@ -274,6 +275,7 @@ const fr: Strings = {
   labels: {
     language: 'Langue',
     autoOpen: 'S’ouvrir seul dans un dépôt git',
+    promptButton: 'Bouton sous la zone de texte',
     refresh: 'Chercher les changements',
     autoFetch: 'Fetch des dépôts distants',
     view: 'Branches au départ',

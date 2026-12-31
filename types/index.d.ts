@@ -95,6 +95,8 @@ export type Screen = 'graph' | 'branches' | 'settings'
 export type GraphSettings = {
   language: 'en' | 'fr'
   autoOpen: boolean
+  /** A button under the text box that opens the pane. */
+  promptButton: boolean
   /** Seconds between two looks at the repo. */
   refresh: '1' | '2' | '5' | '15'
   /** Minutes between two fetches. */
@@ -133,6 +135,8 @@ declare module 'claude-code' {
       isFetching: boolean
       /** The person closed the pane: this session does not open it again unasked. */
       isDismissed: boolean
+      /** The session's folder is in a repo: the button under the text box shows. */
+      isInRepo: boolean
       /** The minute the ages are counted from. */
       now: number
     }

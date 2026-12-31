@@ -17,6 +17,9 @@ const PANE = {
 const hashOf = (n: number) => String(n).repeat(40)
 const HEAD = hashOf(3)
 
+/** The strip under the text box, where the mod puts its button. */
+const STRIP = { plugin: 'commit-graph', component: 'SessionMode', requestId: 'session-mode', surface: 'desktop', props: { modes: [] } } as const
+
 type Repo = { root: string | null; cwd: string; branches: string[]; deleted: string[]; platform: 'macos' | 'windows'; copied: string[]; status: string; log: string[]; asked: string[]; toasts: string[]; opened: string[]; stored: Map<string, unknown>; isBroken: boolean }
 
 /** The engine and git, as this mod sees them: a repo of three commits on `main`. */
@@ -295,7 +298,66 @@ test('set not to, it stays closed in a session started ahead too', async ($, on)
   r.cwd = '/code/app'
   await clock.advance(20_000)
   expect(r.opened).toEqual([])
+  // Closed, it reads nothing of the repo: only whether there is one, for the button.
+  expect(r.asked.every(a => a.startsWith('rev-parse'))).toBe(true)
+  expect(r.asked.length).toBeLessThan(4)
+})
+
+test('a button under the text box opens the pane, and closes it when it is there', async ($, on) => {
+  const { r, clock } = repo(on)
+  r.stored.set('settings', { autoOpen: false })
+  await $.session.start(start)
+  await clock.settle()
+  const strip = await $.ui.mount(STRIP)
+  await strip.press({ key: 'toggle' })
+  expect(r.opened).toEqual(['commit-graph'])
+  await strip.press({ key: 'toggle' })
+  expect(r.opened).toEqual([])
+  // Closed by the person: it stays so.
+  await clock.advance(20_000)
+  expect(r.opened).toEqual([])
+  await strip.unmount()
+})
+
+test('the button is there only in a repo, and follows the session into one', async ($, on) => {
+  const { r, clock } = repo(on, { cwd: '/notes' })
+  await $.session.start({ ...start, cwd: '/notes' })
+  await clock.settle()
+  const strip = await $.ui.mount(STRIP)
+  expect(await strip.find({ key: 'toggle' })).toBeUndefined()
+  r.cwd = '/code/app'
+  await clock.advance(1_000)
+  expect(await strip.find({ key: 'toggle' })).toBeDefined()
+  r.cwd = '/notes'
+  await clock.advance(4_000)
+  expect(await strip.find({ key: 'toggle' })).toBeUndefined()
+  await strip.unmount()
+})
+
+test('the button goes when set to, and then a closed pane asks git nothing', async ($, on) => {
+  const { r, clock } = repo(on)
+  r.stored.set('settings', { autoOpen: false, promptButton: false })
+  await $.session.start(start)
+  await clock.settle()
+  await clock.advance(20_000)
+  const strip = await $.ui.mount(STRIP)
+  expect(await strip.find({ key: 'toggle' })).toBeUndefined()
   expect(r.asked).toEqual([])
+  await strip.unmount()
+})
+
+test('the button leaves the labels the app shows beside it', async ($, on) => {
+  const { clock } = repo(on)
+  on('ui.render', { component: 'SessionMode' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>{e.props.modes.join(' & ')}</Text>
+  })
+  await $.session.start(start)
+  await clock.settle()
+  const strip = await $.ui.mount({ ...STRIP, props: { modes: ['focus'] } })
+  expect(await strip.find({ key: 'toggle' })).toBeDefined()
+  expect(await strip.find({ text: 'focus' })).toBeDefined()
+  await strip.unmount()
 })
 
 test('branches are a list in the pane, which a commit landing does not close', async ($, on) => {

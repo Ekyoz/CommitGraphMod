@@ -15,7 +15,7 @@ const PANE = 'commit-graph'
 const DIFF_PANE = 'commit-graph-diff'
 /** The shortest wait a person can set; the settings say how many of these to let pass. */
 const TICK_MS = 1_000
-/** Between two looks at a folder that is no repo, for a pane waiting to open. */
+/** Between two looks at a folder that is no repo, while the pane is closed. */
 const WAIT_MS = 10_000
 /** Git works at most one part of the time in this many and one. */
 const REST = 4
@@ -50,6 +50,7 @@ const branchQuery = atom({ plugin: 'commit-graph', key: 'branchQuery' } as const
 const settings = atom({ plugin: 'commit-graph', key: 'settings' } as const, DEFAULTS, { shape: 'settings-1' })
 const isFetching = atom({ plugin: 'commit-graph', key: 'isFetching' } as const, false)
 const isDismissed = atom({ plugin: 'commit-graph', key: 'isDismissed' } as const, false)
+const isInRepo = atom({ plugin: 'commit-graph', key: 'isInRepo' } as const, false)
 const now = atom({ plugin: 'commit-graph', key: 'now' } as const, 0)
 
 // Module state: a reload loses it, which costs one more reading of the repo.
@@ -68,8 +69,8 @@ let typed = 0
 let sessionRoot: { cwd: string; root: string | null } = { cwd: '', root: null }
 /** The pane has no repo to show, and opens by itself with one: the session left its repo, or started outside of one. */
 let isWaiting = false
-/** The folder last looked at while waiting. */
-let waitedIn = ''
+/** The folder last looked at while the pane was closed. */
+let soughtIn = ''
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 const words = async ($: EngineInterface): Promise<Strings> => stringsOf((await read($, settings)).language)
@@ -93,7 +94,11 @@ async function saveSettings($: EngineInterface, next: GraphSettings): Promise<vo
 async function currentRoot($: EngineInterface): Promise<string | null> {
   const cwd = await $.session.cwd()
   // A folder that is no repo may become one, so only a found root is kept.
-  if (sessionRoot.cwd !== cwd || !sessionRoot.root) sessionRoot = { cwd, root: await rootOf($, cwd) }
+  if (sessionRoot.cwd !== cwd || !sessionRoot.root) {
+    sessionRoot = { cwd, root: await rootOf($, cwd) }
+    const isOne = sessionRoot.root !== null
+    if ((await read($, isInRepo)) !== isOne) await update($, isInRepo, () => isOne)
+  }
   return sessionRoot.root
 }
 
@@ -205,18 +210,20 @@ const isOpen = async ($: EngineInterface): Promise<boolean> => (await $.ui.panes
 async function poll($: EngineInterface): Promise<void> {
   if (isReading) return
   const isShown = await isOpen($)
-  if (!isShown && !isWaiting) return // closed: ask git nothing
   const start = await $.clock.now()
-  const cwd = await $.session.cwd()
-  const hasMoved = !isShown && cwd !== waitedIn
-  if (start < restsUntil && !hasMoved) return
-  const { refresh: seconds, autoFetch } = await loadSettings($)
   if (!isShown) {
-    waitedIn = cwd
+    // Closed: git is only asked whether this folder is a repo, for the pane that
+    // waits for one and for the button.
+    if (!isWaiting && !(await read($, settings)).promptButton) return
+    const cwd = await $.session.cwd()
+    const isSettled = cwd === soughtIn && (start < restsUntil || (!isWaiting && sessionRoot.root !== null))
+    if (isSettled) return
+    soughtIn = cwd
     restsUntil = start + WAIT_MS - TICK_MS / 2
-    if (!(await currentRoot($))) return
+    if (!(await currentRoot($)) || !isWaiting) return
     await openPane($)
-  }
+  } else if (start < restsUntil) return
+  const { refresh: seconds, autoFetch } = await loadSettings($)
   const minute = Math.floor(start / 60_000) * 60_000
   if ((await read($, now)) !== minute) await update($, now, () => minute)
   await refresh($)
@@ -381,8 +388,28 @@ function actsOf($: EngineInterface, t: Strings): Acts {
 
 async function openPane($: EngineInterface): Promise<void> {
   isWaiting = false
-  waitedIn = ''
+  soughtIn = ''
   await $.ui.open({ id: PANE, title: (await words($)).title })
+}
+
+/** The person asks for the pane. False outside a repo. */
+async function showPane($: EngineInterface): Promise<boolean> {
+  if (!(await currentRoot($))) return false
+  await update($, isDismissed, () => false)
+  await openPane($)
+  await refresh($)
+  return true
+}
+
+/** The button under the text box: a pane in sight goes, one that is closed or behind another comes. */
+async function togglePane($: EngineInterface): Promise<void> {
+  const pane = (await $.ui.panes()).find(p => p.id === PANE)
+  if (!pane?.isShown) {
+    if (!(await showPane($))) $.ui.toast((await words($)).noRepo)
+    return
+  }
+  await update($, isDismissed, () => true)
+  await $.ui.close({ id: PANE })
 }
 
 export const register: Register = on => {
@@ -415,12 +442,23 @@ export const register: Register = on => {
 
   on('command.run', { command: 'commit-graph' }, async $ => {
     const t = await words($)
-    if (!(await currentRoot($))) return { text: t.noRepo }
-    await update($, isDismissed, () => false)
-    await openPane($)
-    await refresh($)
+    if (!(await showPane($))) return { text: t.noRepo }
     const s = await read($, snapshot)
     return { text: s ? t.openedRepo(s.name) : ((await read($, watch)).error ?? t.noRepo) }
+  })
+
+  on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
+    const { promptButton, language } = await read($, settings)
+    const labels = await next(e)
+    if (e.surface !== 'desktop' || !promptButton || !(await read($, isInRepo))) return labels
+    const { Box, Button } = $.ui.resolve(e)
+    // A word, not an icon: the app drops any picture from a button here.
+    return (
+      <Box gap={1}>
+        <Button key="toggle" label={stringsOf(language).title} onPress={() => togglePane($)} />
+        {labels}
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

@@ -7,6 +7,7 @@ export type ChoiceKey = Exclude<keyof GraphSettings, ToggleKey>
 export const DEFAULTS: GraphSettings = {
   language: 'en',
   autoOpen: true,
+  promptButton: true,
   refresh: '2',
   autoFetch: 'off',
   view: 'all',
@@ -41,7 +42,7 @@ export const CHOICES: { [K in ChoiceKey]: readonly GraphSettings[K][] } = {
 }
 
 export const SECTIONS = [
-  { name: 'general', keys: ['language', 'autoOpen', 'refresh', 'autoFetch'] },
+  { name: 'general', keys: ['language', 'autoOpen', 'promptButton', 'refresh', 'autoFetch'] },
   { name: 'graph', keys: ['view', 'order', 'rowHeight', 'lines', 'colors'] },
   { name: 'shown', keys: ['remotes', 'tags', 'worktree', 'avatars', 'author', 'hash', 'dates'] },
   { name: 'diff', keys: ['context'] },
